@@ -11,8 +11,17 @@
     "ts.net",
     "cache.nixos.org"
   ],
+  "vpn-tcp": [
+    "epicgames.com",
+    "epicgames.dev",
+    "fortnite.com"
+  ],
   "resolve-direct": [
-    "cache.nixos.org"
+    "cache.nixos.org",
+    "epicgames.com",
+    "epicgames.dev",
+    "fortnite.com",
+    "fortnite-vod.akamaized.net"
   ],
   "direct": [
     "github.com",

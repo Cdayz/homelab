@@ -12,6 +12,7 @@ with open(DOMAINS_PATH) as f:
     data = json.load(f)
 
 VPN_DOMAINS = data["vpn"]
+VPN_TCP_DOMAINS = data["vpn-tcp"]
 RESOLVE_DIRECT = data.get("resolve-direct", [])
 DIRECT_DOMAINS = data["direct"]
 
@@ -114,6 +115,19 @@ config = {
             {"action": "hijack-dns", "protocol": "dns"},
             {"ip_is_private": True, "outbound": "direct"},
             {"domain_suffix": DIRECT_DOMAINS, "outbound": "direct"},
+            # Порты матчей Fortnite. За NAT Keenetic виден весь домашний LAN.
+            {
+                "source_ip_cidr": ["192.168.2.2/32"],
+                "network": "udp",
+                "port": [22222],
+                "port_range": ["9000:9099", "15000:15099"],
+                "outbound": "via-vpn",
+            },
+            {
+                "network": "tcp",
+                "domain_suffix": VPN_TCP_DOMAINS,
+                "outbound": "via-vpn",
+            },
             {"rule_set": "antizapret", "outbound": "via-vpn"},
             {"domain_suffix": VPN_DOMAINS, "outbound": "via-vpn"},
         ],
