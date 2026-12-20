@@ -81,8 +81,12 @@ in
       "network-online.target"
       "split-vpn-ruleset.service"
     ];
-    wants = [ "network-online.target" ];
-    requires = [ "split-vpn-ruleset.service" ];
+    wants = [
+      "network-online.target"
+      # не requires: при недоступных источниках ruleset-oneshot фейлится,
+      # и стартовать надо на старом .srs, а не оставлять домашку без сплита
+      "split-vpn-ruleset.service"
+    ];
     wantedBy = [ "multi-user.target" ];
 
     serviceConfig = commonHardening // {

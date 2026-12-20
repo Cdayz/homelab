@@ -30,4 +30,6 @@ mv "$SRS.tmp" "$SRS"
 rm -f "$STATE/domains.lst" "$STATE/community.lst" "$STATE/refilter.lst" \
   "$STATE/domains-all.lst" "$STATE/antizapret.src.json"
 
-systemctl try-restart split-vpn.service
+# --no-block обязателен: блокирующий try-restart дедлочит с After-ордерингом
+# (systemctl ждёт рестарт split-vpn, split-vpn ждёт выхода этого юнита)
+systemctl try-restart split-vpn.service --no-block

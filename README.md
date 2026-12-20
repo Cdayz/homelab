@@ -118,3 +118,35 @@ Host nucbox
 ```
 
 Деплой: `task nucbox:rebuild`.
+
+### Мониторинг (`monitoring/`)
+
+Grafana + Prometheus + node/blackbox exporters + Loki + Alloy, всё голимыми
+NixOS-сервисами без контейнеров. Доступ — только через tailscale serve:
+`https://nucbox.saiga-darter.ts.net` с SSO по `Tailscale-User-Login`
+(auth.proxy, вход без пароля). Сам grafana слушает только loopback: ни LAN,
+ни tailnet напрямую до порта не достучатся; ручной admin-логин — break-glass
+через ssh-туннель (`ssh -L 3000:127.0.0.1:3000 nucbox`).
+
+Грабли TLS: tailscaled ходит мимо tun (fwmark), а прямой путь до
+Cloudflare-хостов (LE для ts.net-сертификата) с провайдерского IP задушен —
+поэтому tailscaled работает через локальный прокси sing-box
+(`HTTPS_PROXY=http://127.0.0.1:2080`, mixed inbound в make-singbox.py).
+Сходственная тема: direct-хосты через tun доезжают, а напрямую — нет.
+
+- пробы blackbox: x.com (через туннель — «сплит жив»), github (direct),
+  1.1.1.1:443 (WAN; ICMP к публичным IP через tun не ходит, поэтому TCP),
+  DNS 77.88.8.8 (при поднятом tun перехватывается hijack-dns — меряет путь
+  домашних клиентов), Кинетик 192.168.2.2 (ICMP)
+- `split-vpn-metrics.timer` (60s) пишет textfile-метрики для node_exporter:
+  свежесть/размер `antizapret.srs`, рестарты sing-box, exit последнего
+  ruleset-прогона, наличие ppp0
+- логи: alloy читает journal → Loki (7д), в дашборде панели по
+  split-vpn/ruleset/pppd/tailscaled
+- дашборды provision'ятся из репы: `dashboards/nucbox-network.json` (свой) +
+  vendored Node Exporter Full (1860); смена JSON → рестарт grafana
+- алертов нет — осознанно (при смерти сплита канал доставки алертов тоже мёртв)
+
+Смена grafana-секретов (`nucbox.raw.yaml` → `monitoring/grafana-admin-password`,
+`monitoring/grafana-secret-key`): `task sops:encrypt` + rebuild, grafana
+перезапускается сама.

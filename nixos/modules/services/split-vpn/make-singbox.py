@@ -103,7 +103,16 @@ config = {
             # тем же путём, что и работающий UDP
             "stack": "gvisor",
             "gso": False,
-        }
+        },
+        {
+            # локальный прокси для системных сервисов, чей трафик fwmark'ом
+            # уходит мимо tun и упирается в задушенные direct-хосты
+            # (tailscaled: HTTPS_PROXY=http://127.0.0.1:2080)
+            "type": "mixed",
+            "tag": "proxy-in",
+            "listen": "127.0.0.1",
+            "listen_port": 2080,
+        },
     ],
     "outbounds": [
         {"type": "direct", "tag": "direct"},
