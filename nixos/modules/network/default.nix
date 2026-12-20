@@ -3,7 +3,8 @@
 {
   imports = [
     ./firewall.nix
-    ./bridge.nix
+    ./gateway.nix
+    ./pppoe.nix
   ];
 
   networking.useDHCP = false;

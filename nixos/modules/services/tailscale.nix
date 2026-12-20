@@ -9,14 +9,14 @@
 
   # tailscale warn'ит: без GRO форвардинг через exit node медленнее
   systemd.services.tailscale-gro-fix = {
-    description = "Enable UDP GRO forwarding on br0 (exit node throughput)";
+    description = "Enable UDP GRO forwarding on eno1 (exit node throughput)";
     after = [ "systemd-networkd.service" ];
     wantedBy = [ "multi-user.target" ];
     serviceConfig = {
       Type = "oneshot";
       ExecStart = [
-        "${pkgs.ethtool}/bin/ethtool -K br0 rx-udp-gro-forwarding on"
-        "${pkgs.ethtool}/bin/ethtool -K br0 rx-gro-list off"
+        "${pkgs.ethtool}/bin/ethtool -K eno1 rx-udp-gro-forwarding on"
+        "${pkgs.ethtool}/bin/ethtool -K eno1 rx-gro-list off"
       ];
     };
   };

@@ -74,7 +74,7 @@ config = {
             {
                 "type": "udp",
                 "tag": "direct-dns",
-                "server": "192.168.1.1",
+                "server": "77.88.8.8",
             },
         ],
         "rules": [
@@ -92,8 +92,15 @@ config = {
             "interface_name": "split-vpn",
             "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
             "auto_route": True,
-            "auto_redirect": True,
-            "strict_route": True,
+            # auto_redirect перехватывает TCP в prerouting и на гейтвее (вне
+            # OpenWrt) душит транзитный TCP из LAN; TCP идёт в tun через
+            # policy-routing как и UDP. strict_route на роутере тоже вредит
+            "auto_redirect": False,
+            "strict_route": False,
+            # system-стек для TCP на форварднутых потоках гейтвея не работает
+            # (транзитный TCP умирает); gvisor терминирует TCP в userspace
+            # тем же путём, что и работающий UDP
+            "stack": "gvisor",
             "gso": False,
         }
     ],
