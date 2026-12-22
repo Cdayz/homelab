@@ -16,11 +16,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: nixos/tools/go.mod
+          cache-dependency-path: nixos/tools/go.sum
       - run: go test ./...
       - run: go vet ./...
       - uses: golangci/golangci-lint-action@v7
         with:
           version: v2.16.0
+          working-directory: nixos/tools
 
   nix:
     runs-on: ubuntu-latest
@@ -28,3 +30,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@v16
       - run: nix eval .#nixosConfigurations.nucbox.config.system.build.toplevel.drvPath
+        working-directory: nixos
