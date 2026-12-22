@@ -41,7 +41,25 @@
     };
   };
 
-  # tailscale warn'ит: без GRO форвардинг через exit node медленнее
+  # exit node не объявляем: нода и так шлюз домашнего vpn; флаг живёт в
+  # state tailscaled и переживает ребуты — enforcing держит его выключенным
+  systemd.services.tailscale-no-exit-node = {
+    description = "Ensure nucbox does not advertise exit node";
+    after = [ "tailscaled.service" ];
+    wants = [ "tailscaled.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      Restart = "on-failure";
+      RestartSec = "10s";
+      ExecStartPre = "-${pkgs.coreutils}/bin/sleep 3";
+    };
+    script = ''
+      exec ${pkgs.tailscale}/bin/tailscale set --advertise-exit-node=false
+    '';
+  };
+
+  # GRO на lan-порту: без него проседает форвардинг udp через бокс
   systemd.services.tailscale-gro-fix = {
     description = "Enable UDP GRO forwarding on eno1 (exit node throughput)";
     after = [ "systemd-networkd.service" ];

@@ -1,7 +1,0 @@
-[project]
-name = "homelab"
-version = "0.1.0"
-description = "Supporting scripts for homelab"
-readme = "README.md"
-requires-python = ">=3.12"
-dependencies = []

@@ -69,7 +69,7 @@
       "description": "Наличие PPP-интерфейса: ISP поднялся (pppd persist не фейлится — смотрим на линк).",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
-      "targets": [{ "expr": "split_vpn_ppp_interface_up", "refId": "A" }],
+      "targets": [{ "expr": "node_network_up{device=\"ppp0\"}", "refId": "A" }],
       "mappings": [
         { "type": "value", "options": { "0": { "index": 0, "text": "DOWN", "color": "red" }, "1": { "index": 1, "text": "UP", "color": "green" } } }
       ],

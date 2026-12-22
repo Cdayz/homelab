@@ -1,0 +1,85 @@
+version: "2"
+linters:
+  enable:
+    - asciicheck
+    - bidichk
+    - errorlint
+    - exhaustive
+    - nilerr
+    - nilnil
+    - nolintlint
+    - revive
+    - zerologlint
+    - copyloopvar
+  settings:
+    errcheck:
+      check-type-assertions: false
+      check-blank: false
+    exhaustive:
+      check:
+        - switch
+        - mapliteral
+      default-signifies-exhaustive: true
+      explicit-exhaustive: true
+    nolintlint:
+      require-explanation: true
+      require-specific: false
+      allow-no-explanation:
+        - funlen
+        - gocognit
+        - lll
+    revive:
+      rules:
+        - name: atomic
+        - name: time-equal
+        - name: errorf
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: blank-imports
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: if-return
+        - name: increment-decrement
+        - name: var-declaration
+        - name: range
+        - name: indent-error-flow
+        - name: superfluous-else
+        - name: empty-block
+        - name: unused-parameter
+        - name: defer
+    staticcheck:
+      checks: ["all", "-QF1001", "-ST1003", "-QF1008", "-QF1012"]
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - _mock.go
+      - genproto
+      - node_modules
+      - third_party$
+      - builtin$
+      - examples$
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+formatters:
+  enable:
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - homelab
+  exclusions:
+    generated: lax
+    paths:
+      - _mock.go
+      - genproto
+      - node_modules
+      - third_party$
+      - builtin$
+      - examples$

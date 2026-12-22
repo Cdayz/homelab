@@ -7,15 +7,18 @@ vars:
 tasks:
   sops:encrypt:
     desc: Encrypt raw secret files
+    dir: nixos/tools
     cmds:
-      - PYTHONPATH=. uv run scripts/encrypt-secrets.py
+      - go run ./cmd/secrets encrypt
 
   sops:decrypt:
     desc: Decrypt tracked secret files into local raw copies
+    dir: nixos/tools
     cmds:
-      - PYTHONPATH=. uv run scripts/decrypt-secrets.py
+      - go run ./cmd/secrets decrypt
 
   nucbox:installer:
+    desc: Provision nucbox from scratch via nixos-anywhere
     dir: nixos
     deps: [sops:encrypt]
     cmds:
@@ -28,6 +31,7 @@ tasks:
           --build-on remote
 
   nucbox:rebuild:
+    desc: Deploy flake to nucbox (switch)
     dir: nixos
     deps: [sops:encrypt]
     cmds:
@@ -40,6 +44,7 @@ tasks:
             --sudo
 
   nucbox:rebuild:test:
+    desc: Deploy flake to nucbox (test, no boot entry)
     dir: nixos
     deps: [sops:encrypt]
     cmds:
@@ -63,3 +68,21 @@ tasks:
             --target-host {{.NUCBOX_USER}}@{{.NUCBOX_HOST}} \
             --build-host {{.NUCBOX_USER}}@{{.NUCBOX_HOST}} \
             --sudo
+
+  tools:test:
+    desc: Run nixos/tools go tests
+    dir: nixos/tools
+    cmds:
+      - go test ./...
+
+  tools:lint:
+    desc: Lint nixos/tools with golangci-lint (via nixpkgs)
+    dir: nixos/tools
+    cmds:
+      - nix run nixpkgs#golangci-lint -- run
+
+  tools:fmt:
+    desc: Format nixos/tools go code (goimports, local prefix)
+    dir: nixos/tools
+    cmds:
+      - nix run nixpkgs#gotools -- goimports -local homelab -w ./cmd ./internal

@@ -90,9 +90,7 @@ in
           "netstat"
           "netclass"
           "hwmon"
-          "textfile"
         ];
-        extraFlags = [ "--collector.textfile.directory=/var/lib/node-exporter-textfile" ];
       };
       blackbox = {
         enable = true;
@@ -107,6 +105,7 @@ in
       { job_name = "node"; static_configs = [{ targets = [ "127.0.0.1:9100" ]; }]; }
       { job_name = "grafana"; static_configs = [{ targets = [ "127.0.0.1:3000" ]; }]; }
       { job_name = "loki"; static_configs = [{ targets = [ "127.0.0.1:3100" ]; }]; }
+      { job_name = "split-metrics"; static_configs = [{ targets = [ "127.0.0.1:9117" ]; }]; }
       { job_name = "alloy"; static_configs = [{ targets = [ "127.0.0.1:12345" ]; }]; }
       (mkProbe {
         job = "blackbox-http-tunnel";

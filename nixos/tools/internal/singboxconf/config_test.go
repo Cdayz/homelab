@@ -1,0 +1,133 @@
+package singboxconf_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	"homelab/nixos-tools/internal/singboxconf"
+
+	"github.com/stretchr/testify/require"
+)
+
+const grpcURI = "vless://9e1c15f6-0be3-4c2f-9f0e-1e9b52f7af77@Node43.Example.RU:8443" +
+	"?type=grpc&security=reality&encryption=none&sni=node43.lmdscdn.ru&fp=firefox" +
+	"&pbk=PublicKeyBase64%3D&sid=27c145d02732ce77&alpn=h2&serviceName=livestreamcontent&flow=xtls-rprx-vision"
+
+func testDomains() singboxconf.Domains {
+	return singboxconf.Domains{
+		VPN:           []string{"openai.com"},
+		VPNTCP:        []string{"epicgames.com"},
+		ResolveDirect: []string{"github.com"},
+		Direct:        []string{"github.com", "nixos.org"},
+	}
+}
+
+func TestBuildVlessOutboundFull(t *testing.T) {
+	config, err := singboxconf.Build(testDomains(), grpcURI)
+	require.NoError(t, err, "build config")
+
+	var parsed struct {
+		Outbounds []struct {
+			Type       string `json:"type"`
+			Tag        string `json:"tag"`
+			Server     string `json:"server"`
+			ServerPort int    `json:"server_port"`
+			UUID       string `json:"uuid"`
+			Flow       string `json:"flow"`
+			TLS        struct {
+				ServerName string    `json:"server_name"`
+				ALPN       *[]string `json:"alpn"`
+				UTLS       struct {
+					Fingerprint string `json:"fingerprint"`
+				} `json:"utls"`
+				Reality struct {
+					ShortID   string `json:"short_id"`
+					PublicKey string `json:"public_key"`
+				} `json:"reality"`
+			} `json:"tls"`
+			Transport *struct {
+				Type        string `json:"type"`
+				ServiceName string `json:"service_name"`
+			} `json:"transport"`
+		} `json:"outbounds"`
+	}
+	require.NoError(t, json.Unmarshal(config, &parsed), "unmarshal config")
+
+	require.Len(t, parsed.Outbounds, 2, "direct + vless")
+	vless := parsed.Outbounds[1]
+	require.Equal(t, "vless", vless.Type)
+	require.Equal(t, "node43.example.ru", vless.Server, "host lowercased")
+	require.Equal(t, 8443, vless.ServerPort)
+	require.Equal(t, "xtls-rprx-vision", vless.Flow)
+	require.Equal(t, "node43.lmdscdn.ru", vless.TLS.ServerName)
+	require.NotNil(t, vless.TLS.ALPN, "alpn set in uri -> present")
+	require.Equal(t, []string{"h2"}, *vless.TLS.ALPN)
+	require.Equal(t, "firefox", vless.TLS.UTLS.Fingerprint)
+	require.Equal(t, "27c145d02732ce77", vless.TLS.Reality.ShortID)
+	require.Equal(t, "PublicKeyBase64=", vless.TLS.Reality.PublicKey, "query percent-encoding decoded")
+	require.NotNil(t, vless.Transport, "grpc transport present")
+	require.Equal(t, "livestreamcontent", vless.Transport.ServiceName)
+}
+
+func TestBuildVlessOutboundDefaults(t *testing.T) {
+	config, err := singboxconf.Build(testDomains(), "vless://uuid@example.com?pbk=SomeKey")
+	require.NoError(t, err, "build minimal config")
+
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal(config, &parsed), "unmarshal config")
+	outbound := parsed["outbounds"].([]any)[1].(map[string]any)
+	require.Equal(t, "example.com", outbound["server"])
+	require.Equal(t, float64(443), outbound["server_port"], "port defaults to 443")
+	require.NotContains(t, outbound, "flow", "empty flow omitted")
+	require.NotContains(t, outbound, "transport", "non-grpc has no transport")
+	tls := outbound["tls"].(map[string]any)
+	require.Contains(t, tls, "alpn", "alpn key present even when absent")
+	require.Nil(t, tls["alpn"], "absent alpn renders null")
+	require.Equal(t, "chrome", tls["utls"].(map[string]any)["fingerprint"], "fingerprint defaults to chrome")
+	reality := tls["reality"].(map[string]any)
+	require.NotContains(t, reality, "short_id", "absent sid omitted")
+}
+
+func TestBuildRejectsIncompleteURI(t *testing.T) {
+	_, err := singboxconf.Build(testDomains(), "vless://uuid-only@example.com")
+	require.Error(t, err, "missing pbk")
+	_, err = singboxconf.Build(testDomains(), "not-a-uri")
+	require.Error(t, err, "missing uuid and pbk")
+}
+
+func TestBuildRoutesDomains(t *testing.T) {
+	config, err := singboxconf.Build(testDomains(), grpcURI)
+	require.NoError(t, err, "build config")
+
+	var parsed struct {
+		DNS struct {
+			Rules []struct {
+				DomainSuffix []string `json:"domain_suffix"`
+				Server       string   `json:"server"`
+			} `json:"rules"`
+		} `json:"dns"`
+		Route struct {
+			Rules []struct {
+				Network      string   `json:"network"`
+				Port         []int    `json:"port"`
+				PortRange    []string `json:"port_range"`
+				DomainSuffix []string `json:"domain_suffix"`
+				Outbound     string   `json:"outbound"`
+			} `json:"rules"`
+		} `json:"route"`
+	}
+	require.NoError(t, json.Unmarshal(config, &parsed), "unmarshal config")
+
+	fortnite := parsed.Route.Rules[4]
+	require.Equal(t, "udp", fortnite.Network, "fortnite rule is udp")
+	require.Equal(t, []int{22222}, fortnite.Port)
+	require.Equal(t, []string{"9000:9099", "15000:15099"}, fortnite.PortRange)
+
+	tcpRule := parsed.Route.Rules[5]
+	require.Equal(t, []string{"epicgames.com"}, tcpRule.DomainSuffix, "vpn-tcp domains routed")
+	require.Equal(t, "via-vpn", tcpRule.Outbound)
+
+	dnsRules := parsed.DNS.Rules
+	require.Equal(t, []string{"github.com"}, dnsRules[0].DomainSuffix, "resolve-direct first")
+	require.Equal(t, "direct-dns", dnsRules[0].Server)
+}

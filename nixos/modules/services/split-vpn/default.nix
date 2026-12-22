@@ -12,17 +12,7 @@ let
     withNaiveOutbound = false;
   };
 
-  makeConfig = pkgs.writers.writePython3 "make-singbox" { } (
-    builtins.readFile ./make-singbox.py
-  );
-
-  generateRuleset = pkgs.writers.writePython3 "generate-ruleset" { } (
-    builtins.readFile ./generate-ruleset.py
-  );
-
-  updateRuleset = pkgs.writers.writeBash "update-ruleset" { } (
-    builtins.readFile ./update-ruleset.sh
-  );
+  tools = pkgs.callPackage ../../../tools/package.nix { };
 
   commonHardening = {
     MemoryDenyWriteExecute = true;
@@ -49,20 +39,14 @@ in
     before = [ "split-vpn.service" ];
     wantedBy = [ "multi-user.target" ];
 
-    path = [
-      pkgs.curl
-      pkgs.findutils
-      pkgs.gnugrep
-      sing-box
-      pkgs.systemd
-    ];
+    path = [ pkgs.systemd ];
 
     serviceConfig = commonHardening // {
       Type = "oneshot";
       StateDirectory = "split-vpn";
       ProtectSystem = "strict";
       ReadWritePaths = [ "/var/lib/split-vpn" ];
-      ExecStart = "${updateRuleset} ${generateRuleset}";
+      ExecStart = "${tools}/bin/ruleset /var/lib/split-vpn ${sing-box}/bin/sing-box";
     };
   };
 
@@ -94,7 +78,7 @@ in
       RuntimeDirectory = "split-vpn";
       StateDirectory = "split-vpn";
       ExecStartPre = [
-        "${makeConfig} /run/split-vpn/config.json ${domainsFile} ${vlessUri}"
+        "${tools}/bin/make-singbox /run/split-vpn/config.json ${domainsFile} ${vlessUri}"
         "${sing-box}/bin/sing-box check -c /run/split-vpn/config.json"
       ];
       ExecStart = "${sing-box}/bin/sing-box run -c /run/split-vpn/config.json";

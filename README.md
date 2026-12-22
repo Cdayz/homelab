@@ -12,6 +12,11 @@
 ## Процесс разработки
 
 - Вся конфигурация связанная с системой распологается в папке [nixos](./nixos/)
+- Сервис-хелперы на Go: [nixos/tools](./nixos/tools/) (make-singbox, ruleset,
+  secrets, split-metrics); тесты — `task tools:test`, линт — `task tools:lint`,
+  формат — `task tools:fmt`
+- CI: [GitHub Actions](./.github/workflows/ci.yml) — go test/vet/lint + nix eval
+  конфигурации на каждый push/PR
 
 ## Сеть (nucbox — шлюз перед роутером)
 
@@ -63,8 +68,8 @@ task nucbox:rebuild
   `ipv4_only`; DNS-запросы домашки (любые форварднутые :53) перехватываются
   hijack-dns — на клиентах ничего менять
 - какие домены куда — `domains.json` (`vpn` / `direct`)
-- секрет `vpn/vless-uri` — vless:// ссылка целиком в sops, `make-singbox.py`
-  парсит её в outbound (uuid/pbk/sni/sid/serviceName), при смене секрета
+- секрет `vpn/vless-uri` — vless:// ссылка целиком в sops, `make-singbox`
+  (Go, `nixos/tools`) парсит её в outbound (uuid/pbk/sni/sid/serviceName), при смене секрета
   сервис перезапускается сам
 
 #### antizapret rule-set: самогенерация
@@ -131,16 +136,17 @@ NixOS-сервисами без контейнеров. Доступ — тол�
 Грабли TLS: tailscaled ходит мимо tun (fwmark), а прямой путь до
 Cloudflare-хостов (LE для ts.net-сертификата) с провайдерского IP задушен —
 поэтому tailscaled работает через локальный прокси sing-box
-(`HTTPS_PROXY=http://127.0.0.1:2080`, mixed inbound в make-singbox.py).
+(`HTTPS_PROXY=http://127.0.0.1:2080`, mixed inbound в make-singbox-конфиге).
 Сходственная тема: direct-хосты через tun доезжают, а напрямую — нет.
 
 - пробы blackbox: x.com (через туннель — «сплит жив»), github (direct),
   1.1.1.1:443 (WAN; ICMP к публичным IP через tun не ходит, поэтому TCP),
   DNS 77.88.8.8 (при поднятом tun перехватывается hijack-dns — меряет путь
-  домашних клиентов), Кинетик 192.168.2.2 (ICMP)
-- `split-vpn-metrics.timer` (60s) пишет textfile-метрики для node_exporter:
+  домашних клиентов); линк к Кинетику — `node_network_up{device="eno1"}`
+  (Кинетик молчит на ICMP в свою WAN-сторону)
+- `split-vpn-metrics` — Go-экспортер (`nixos/tools`, 127.0.0.1:9117):
   свежесть/размер `antizapret.srs`, рестарты sing-box, exit последнего
-  ruleset-прогона, наличие ppp0
+  ruleset-прогона; собирается на каждый скрейп прометея
 - логи: alloy читает journal → Loki (7д), в дашборде панели по
   split-vpn/ruleset/pppd/tailscaled
 - дашборды provision'ятся из репы: `dashboards/nucbox-network.json` (свой) +
