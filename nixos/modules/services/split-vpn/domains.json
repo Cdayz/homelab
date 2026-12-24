@@ -1,5 +1,6 @@
 {
   "vpn": [
+    "herdr.dev",
     "openai.com",
     "chatgpt.com",
     "oaistatic.com",
@@ -17,6 +18,7 @@
     "fortnite.com"
   ],
   "resolve-direct": [
+    "herdr.dev",
     "cache.nixos.org",
     "epicgames.com",
     "epicgames.dev",
