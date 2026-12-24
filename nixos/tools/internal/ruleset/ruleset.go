@@ -169,31 +169,37 @@ func BuildRulesetJSON(domains, subnets []string) []byte {
 	return encoded
 }
 
-// CompileAndPromote компилирует source-json sing-box'ом и атомарно
-// подменяет AntizapretSrsName; промежуточные файлы убирает.
-func CompileAndPromote(singBoxBin, stateDir string, sourceJSON []byte) error {
-	srsPath := filepath.Join(stateDir, "antizapret.srs")
-	sourceFile, err := os.CreateTemp(stateDir, "antizapret.src.*.json")
+// CompileAndPromote keeps the combined file for older NixOS generations.
+// Compile everything before replacing any working file. The combined file
+// is the freshness marker, so publish it last.
+func CompileAndPromote(singBoxBin, stateDir string, domains, subnets []string) error {
+	if len(domains) == 0 || len(subnets) == 0 {
+		return fmt.Errorf("refusing empty domain or subnet list")
+	}
+	staging, err := os.MkdirTemp(stateDir, "ruleset-")
 	if err != nil {
-		return fmt.Errorf("create source temp: %w", err)
+		return err
 	}
-	sourcePath := sourceFile.Name()
-	defer os.Remove(sourcePath)
-	if _, err := sourceFile.Write(sourceJSON); err != nil {
-		sourceFile.Close()
-		return fmt.Errorf("write source temp: %w", err)
+	defer os.RemoveAll(staging)
+	files := []struct {
+		name             string
+		domains, subnets []string
+	}{
+		{"domains.srs", domains, nil},
+		{"subnets.srs", nil, subnets},
+		{"antizapret.srs", domains, subnets},
 	}
-	if err := sourceFile.Close(); err != nil {
-		return fmt.Errorf("close source temp: %w", err)
+	for _, file := range files {
+		cmd := exec.Command(singBoxBin, "rule-set", "compile", "stdin", "-o", filepath.Join(staging, file.name))
+		cmd.Stdin = bytes.NewReader(BuildRulesetJSON(file.domains, file.subnets))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("compile %s: %w: %s", file.name, err, out)
+		}
 	}
-
-	compiledPath := srsPath + ".tmp"
-	compiled, err := exec.Command(singBoxBin, "rule-set", "compile", sourcePath, "-o", compiledPath).Output()
-	if err != nil {
-		return fmt.Errorf("compile rule-set: %w: %s", err, string(compiled))
-	}
-	if err := os.Rename(compiledPath, srsPath); err != nil {
-		return fmt.Errorf("promote %s: %w", srsPath, err)
+	for _, file := range files {
+		if err := os.Rename(filepath.Join(staging, file.name), filepath.Join(stateDir, file.name)); err != nil {
+			return fmt.Errorf("promote %s: %w", file.name, err)
+		}
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package ruleset_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"homelab/nixos-tools/internal/ruleset"
@@ -72,4 +74,37 @@ func TestBuildRulesetJSONEmpty(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(ruleset.BuildRulesetJSON(nil, nil), &parsed), "unmarshal")
 	require.Empty(t, parsed.Rules, "no rules for empty lists")
+}
+
+func TestCompileAndPromote(t *testing.T) {
+	dir := t.TempDir()
+	compiler := filepath.Join(dir, "compiler")
+	// Echo the compiler input so we can inspect the contents of each file.
+	require.NoError(t, os.WriteFile(compiler, []byte(`#!/bin/sh
+set -eu
+test "$3" = stdin
+cat > "$5"
+`), 0700))
+	domains, ips := []string{"example.org"}, []string{"192.0.2.0/24"}
+	require.NoError(t, ruleset.CompileAndPromote(compiler, dir, domains, ips))
+	check := func() {
+		t.Helper()
+		for name, want := range map[string][]byte{
+			"domains.srs":    ruleset.BuildRulesetJSON(domains, nil),
+			"subnets.srs":    ruleset.BuildRulesetJSON(nil, ips),
+			"antizapret.srs": ruleset.BuildRulesetJSON(domains, ips),
+		} {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			require.NoError(t, err)
+			require.JSONEq(t, string(want), string(data))
+		}
+	}
+	check()
+	require.Error(t, ruleset.CompileAndPromote(compiler, dir, domains, nil))
+	require.NoError(t, os.WriteFile(compiler, []byte(`#!/bin/sh
+case "$5" in */subnets.srs) exit 1 ;; esac
+cat > "$5"
+`), 0700))
+	require.Error(t, ruleset.CompileAndPromote(compiler, dir, []string{"other.example"}, ips))
+	check()
 }

@@ -36,7 +36,7 @@ tasks:
     deps: [sops:encrypt]
     cmds:
       - |
-        nix run nixpkgs#nixos-rebuild -- \
+        nix run .#nixos-rebuild -- \
             switch \
             --flake .#nucbox \
             --target-host {{.NUCBOX_USER}}@{{.NUCBOX_HOST}} \
@@ -49,7 +49,7 @@ tasks:
     deps: [sops:encrypt]
     cmds:
       - |
-        nix run nixpkgs#nixos-rebuild -- \
+        nix run .#nixos-rebuild -- \
             test \
             --flake .#nucbox \
             --target-host {{.NUCBOX_USER}}@{{.NUCBOX_HOST}} \
@@ -62,7 +62,7 @@ tasks:
     deps: [sops:encrypt]
     cmds:
       - |
-        nix run nixpkgs#nixos-rebuild -- \
+        nix run .#nixos-rebuild -- \
             boot \
             --flake .#nucbox \
             --target-host {{.NUCBOX_USER}}@{{.NUCBOX_HOST}} \

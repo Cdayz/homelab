@@ -34,7 +34,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	config, err := singboxconf.Build(domains, string(uri))
+	build := singboxconf.Build
+	for _, name := range []string{"domains.srs", "subnets.srs"} {
+		if _, err := os.Stat("/var/lib/split-vpn/" + name); os.IsNotExist(err) {
+			slog.Warn("split lists unavailable, using legacy combined ruleset")
+			build = singboxconf.BuildLegacy
+			break
+		}
+	}
+	config, err := build(domains, string(uri))
 	if err != nil {
 		slog.Error("build config", "err", err)
 		os.Exit(1)

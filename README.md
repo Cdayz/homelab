@@ -59,11 +59,11 @@ task nucbox:rebuild
 - **транспорт: VLESS + Reality** (gRPC, маскировка под TLS к CDN) — единственное,
   что пережило DPI в 2026-м: сток WireGuard режется, AmneziaWG 3.1 провайдер
   связи задушил по data-пакетам через ~неделю
-- **sing-box** (tun `split-vpn` + `auto_redirect`): SNI-sniffing, DNS-хайджек;
+- **sing-box** (tun `split-vpn` + `auto_route`): SNI-sniffing, DNS-хайджек;
   antizapret rule-set + openai-домены → `via-vpn`; остальное → direct;
   github всегда direct (иначе чинилка VPN зависит от VPN)
-- сплит покрывает и форварднутый трафик домашки: весь TCP/UDP уходит в tun
-  через policy-routing (auto_route); LAN-клиентам ничего настраивать не надо
+- TCP/UDP домашней сети по умолчанию попадает в TUN через policy routing.
+  Все клиенты используют общую схему маршрутизации.
 - DNS: заблокированные/openai — Quad9 DoH через туннель; остальное — 77.88.8.8;
   `ipv4_only`; DNS-запросы домашки (любые форварднутые :53) перехватываются
   hijack-dns — на клиентах ничего менять
@@ -83,9 +83,18 @@ task nucbox:rebuild
 - [1andrevich/Re-filter-lists](https://github.com/1andrevich/Re-filter-lists) —
   курируемые домены
 
-Схема: `update-ruleset.sh` (curl всех списков) → `generate-ruleset.py`
-(domains + ip_cidr → source json) → `sing-box rule-set compile` →
-`/var/lib/split-vpn/antizapret.srs` → рестарт sing-box.
+Go-утилита `ruleset` компилирует списки в `/var/lib/split-vpn/`.
+DNS выбирает сервер по `domains.srs`. Маршрутизация соединений дополнительно
+использует `subnets.srs`. Это важно для sing-box 1.14, где `ip_cidr`
+в DNS-правиле включает фильтрацию ответов. Из-за неё обычные запросы могли
+сначала уходить к Quad9 через туннель и затем повторяться напрямую.
+Домены, подпадающие только под IP-правило, теперь резолвятся напрямую.
+При совпадении полученного адреса с подсетью само соединение идёт через VPN.
+
+Для отката сохраняется объединённый `antizapret.srs`. Если при миграции
+загрузка не удалась и отдельных файлов ещё нет, `make-singbox` использует
+старый список с прежним поведением DNS. При следующем успешном обновлении
+`ruleset` перезапускает split-vpn. Активные соединения при этом прерываются.
 
 Смена VPN-конфига провайдера (vless-ссылка целиком):
 
@@ -101,6 +110,45 @@ TLS-хендшейки зависают; на гейтвее sing-box: `auto_red
 и `stack: system` оба душат TCP — рабочая связка `auto_route` +
 `strict_route: false` + `stack: gvisor`; udev-переименование wifi — только
 матч по MAC с явным `Name=`; `PostUp/PreDown` обязаны быть в `[Interface]`.
+
+### Проверка задержки домашней сети
+
+Для всех DNS-серверов sing-box 1.14+ может вернуть запись в течение 60 с
+после истечения TTL и обновить её в фоне. При смене IP клиент может
+получить старый адрес. Первый запрос без записи в кэше ждёт ответа DNS.
+
+После применения на nucbox проверить маршруты. TCP и UDP по-прежнему
+идут в split-vpn, контрольный ICMP — через ppp0.
+
+```sh
+ip route get 8.8.8.8 from 192.168.2.2 iif eno1 ipproto udp dport 443
+ip route get 1.1.1.1 ipproto tcp dport 443
+ip route get 1.1.1.1 ipproto icmp
+```
+
+На проводном ПК запустить в PowerShell перед нагрузкой. Если известен IP
+комнатного роутера, добавить его через параметр `-RoomRouter`.
+
+```powershell
+Get-NetAdapter | Format-Table Name, Status, LinkSpeed
+.\scripts\match-ping.ps1 -Minutes 40
+```
+
+В CSV время с часовым поясом. Сначала убедиться, что цели отвечают в простое.
+Если растёт задержка уже до 192.168.1.1, проверить локальную цепочку и
+счётчики ошибок портов обоих роутеров. Если до 192.168.2.1 всё стабильно,
+сравнить внешние цели с секундными пробами nucbox в Grafana Explore.
+Доля неудачных проб за минуту и разброс времени успешных ответов в мс
+для каждой цели вычисляются так
+
+```promql
+100 * (1 - avg_over_time(probe_success{job=~"blackbox-icmp-.*"}[1m]))
+1000 * stddev_over_time((probe_duration_seconds{job=~"blackbox-icmp-.*"} and on(job,instance) (probe_success == 1))[1m:1s])
+```
+
+ICMP к этим двум адресам из LAN и с nucbox идёт через main.
+ICMP может ограничиваться отдельно от игрового UDP. Сверять с графиками
+Packet Loss и Network RTT в самой игре.
 
 ### Доступ с control-plane
 

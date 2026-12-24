@@ -101,6 +101,10 @@ func TestBuildRoutesDomains(t *testing.T) {
 
 	var parsed struct {
 		DNS struct {
+			Optimistic struct {
+				Enabled bool   `json:"enabled"`
+				Timeout string `json:"timeout"`
+			} `json:"optimistic"`
 			Rules []struct {
 				DomainSuffix []string `json:"domain_suffix"`
 				Server       string   `json:"server"`
@@ -118,6 +122,9 @@ func TestBuildRoutesDomains(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(config, &parsed), "unmarshal config")
 
+	require.True(t, parsed.DNS.Optimistic.Enabled)
+	require.Equal(t, "60s", parsed.DNS.Optimistic.Timeout)
+
 	fortnite := parsed.Route.Rules[4]
 	require.Equal(t, "udp", fortnite.Network, "fortnite rule is udp")
 	require.Equal(t, []int{22222}, fortnite.Port)
@@ -130,4 +137,56 @@ func TestBuildRoutesDomains(t *testing.T) {
 	dnsRules := parsed.DNS.Rules
 	require.Equal(t, []string{"github.com"}, dnsRules[0].DomainSuffix, "resolve-direct first")
 	require.Equal(t, "direct-dns", dnsRules[0].Server)
+}
+
+func TestDNSUsesOnlyDomainList(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		build := singboxconf.Build
+		if legacy {
+			build = singboxconf.BuildLegacy
+		}
+		data, err := build(testDomains(), grpcURI)
+		require.NoError(t, err)
+		var cfg struct {
+			DNS struct {
+				Rules []struct {
+					RuleSet string `json:"rule_set"`
+					Server  string
+				}
+			}
+			Route struct {
+				Lists []struct{ Tag, Path string } `json:"rule_set"`
+				Rules []struct {
+					RuleSet  string `json:"rule_set"`
+					Outbound string
+				}
+			}
+		}
+		require.NoError(t, json.Unmarshal(data, &cfg))
+		paths := map[string]string{}
+		for _, list := range cfg.Route.Lists {
+			paths[list.Tag] = list.Path
+		}
+		var dns, route []string
+		for _, rule := range cfg.DNS.Rules {
+			if rule.RuleSet != "" {
+				require.Equal(t, "vpn-dns", rule.Server)
+				dns = append(dns, paths[rule.RuleSet])
+			}
+		}
+		for _, rule := range cfg.Route.Rules {
+			if rule.RuleSet != "" {
+				require.Equal(t, "via-vpn", rule.Outbound)
+				route = append(route, paths[rule.RuleSet])
+			}
+		}
+		const base = "/var/lib/split-vpn/"
+		if legacy {
+			require.Equal(t, []string{base + "antizapret.srs"}, dns)
+			require.Equal(t, dns, route)
+		} else {
+			require.Equal(t, []string{base + "domains.srs"}, dns)
+			require.Equal(t, []string{base + "domains.srs", base + "subnets.srs"}, route)
+		}
+	}
 }

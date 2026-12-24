@@ -113,11 +113,17 @@ type logSection struct {
 	Timestamp bool   `json:"timestamp"`
 }
 
+type optimisticCache struct {
+	Enabled bool   `json:"enabled"`
+	Timeout string `json:"timeout"`
+}
+
 type dnsSection struct {
-	Strategy string      `json:"strategy"`
-	Servers  []dnsServer `json:"servers"`
-	Rules    []dnsRule   `json:"rules"`
-	Final    string      `json:"final"`
+	Optimistic optimisticCache `json:"optimistic"`
+	Strategy   string          `json:"strategy"`
+	Servers    []dnsServer     `json:"servers"`
+	Rules      []dnsRule       `json:"rules"`
+	Final      string          `json:"final"`
 }
 
 type directOutbound struct {
@@ -148,9 +154,17 @@ type config struct {
 
 func boolPtr(v bool) *bool { return &v }
 
-// Build рендерит полный конфиг sing-box. tuneDirectIPv4 оставляет
-// resolve-direct пустым списком, когда ключа нет в domains.json.
+// Build keeps IP prefixes out of DNS response filtering.
 func Build(domains Domains, vlessURI string) ([]byte, error) {
+	return build(domains, vlessURI, false)
+}
+
+// BuildLegacy keeps the old gateway usable if the first list refresh fails.
+func BuildLegacy(domains Domains, vlessURI string) ([]byte, error) {
+	return build(domains, vlessURI, true)
+}
+
+func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 	outbound, err := buildVlessOutbound(vlessURI)
 	if err != nil {
 		return nil, err
@@ -197,11 +211,20 @@ func Build(domains Domains, vlessURI string) ([]byte, error) {
 		},
 		{Network: "tcp", DomainSuffix: domains.VPNTCP, Outbound: "via-vpn"},
 		{RuleSet: "antizapret", Outbound: "via-vpn"},
-		{DomainSuffix: domains.VPN, Outbound: "via-vpn"},
 	}
+	sets := []localRuleSet{{Type: "local", Tag: "antizapret", Format: "binary", Path: "/var/lib/split-vpn/domains.srs"}}
+	if legacy {
+		sets[0].Path = "/var/lib/split-vpn/antizapret.srs"
+	} else {
+		sets = append(sets, localRuleSet{Type: "local", Tag: "antizapret-ip", Format: "binary", Path: "/var/lib/split-vpn/subnets.srs"})
+		rules = append(rules, routeRule{RuleSet: "antizapret-ip", Outbound: "via-vpn"})
+	}
+	rules = append(rules, routeRule{DomainSuffix: domains.VPN, Outbound: "via-vpn"})
 
 	cfg.DNS = dnsSection{
-		Strategy: "ipv4_only",
+		// Ограничиваем выдачу устаревших адресов при фоновом обновлении.
+		Optimistic: optimisticCache{Enabled: true, Timeout: "60s"},
+		Strategy:   "ipv4_only",
 		Servers: []dnsServer{
 			{Type: "https", Tag: "vpn-dns", Server: "9.9.9.9", Detour: "via-vpn"},
 			{Type: "udp", Tag: "direct-dns", Server: "77.88.8.8"},
@@ -215,11 +238,8 @@ func Build(domains Domains, vlessURI string) ([]byte, error) {
 		Final: "direct-dns",
 	}
 	cfg.Route = routeSection{
-		Rules: rules,
-		RuleSet: []localRuleSet{{
-			Type: "local", Tag: "antizapret",
-			Format: "binary", Path: "/var/lib/split-vpn/antizapret.srs",
-		}},
+		Rules:                 rules,
+		RuleSet:               sets,
 		Final:                 "direct",
 		DefaultDomainResolver: domainResolver{Server: "direct-dns"},
 		AutoDetectInterface:   true,

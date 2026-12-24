@@ -26,6 +26,11 @@
       ...
     }:
     {
+      # Use the locked nixpkgs for the deployment client too, without the flake registry.
+      packages = nixpkgs.lib.genAttrs nixpkgs.lib.systems.flakeExposed (system: {
+        inherit (nixpkgs.legacyPackages.${system}) nixos-rebuild;
+      });
+
       nixosConfigurations.nucbox = nixpkgs.lib.nixosSystem {
         system = "x86_64-linux";
 

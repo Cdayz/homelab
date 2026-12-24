@@ -3,6 +3,11 @@
 let
   blackboxModules = (pkgs.formats.yaml { }).generate "blackbox-modules.yaml" {
     modules = {
+      icmp_wan = {
+        prober = "icmp";
+        timeout = "800ms";
+        icmp.preferred_ip_protocol = "ip4";
+      };
       http_via_tunnel = {
         prober = "http";
         timeout = "10s";
@@ -31,9 +36,7 @@ let
     };
   };
 
-  # ICMP к публичным IP не ходит: gvisor-стек sing-box пропускает только
-  # TCP/UDP, поэтому WAN пробуем TCP'ом; ICMP разрешён лишь на Кинетик
-  # (connected route в main доходит раньше tun-правил)
+  # Для ICMP с самого nucbox в gateway.nix есть исключения из TUN.
   mkProbe =
     {
       job,
@@ -41,11 +44,13 @@ let
       target,
       path,
       extraParams ? { },
+      interval ? "30s",
     }:
     {
       job_name = job;
       metrics_path = "/probe";
-      scrape_interval = "30s";
+      scrape_interval = interval;
+      scrape_timeout = if interval == "1s" then "950ms" else "10s";
       params = { module = [ module ]; } // extraParams;
       static_configs = [
         {
@@ -107,6 +112,20 @@ in
       { job_name = "loki"; static_configs = [{ targets = [ "127.0.0.1:3100" ]; }]; }
       { job_name = "split-metrics"; static_configs = [{ targets = [ "127.0.0.1:9117" ]; }]; }
       { job_name = "alloy"; static_configs = [{ targets = [ "127.0.0.1:12345" ]; }]; }
+      (mkProbe {
+        job = "blackbox-icmp-cloudflare";
+        module = "icmp_wan";
+        target = "1.1.1.1";
+        path = "wan";
+        interval = "1s";
+      })
+      (mkProbe {
+        job = "blackbox-icmp-google";
+        module = "icmp_wan";
+        target = "8.8.8.8";
+        path = "wan";
+        interval = "1s";
+      })
       (mkProbe {
         job = "blackbox-http-tunnel";
         module = "http_via_tunnel";

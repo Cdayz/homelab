@@ -29,7 +29,9 @@ func main() {
 		slog.Error("check ruleset freshness", "err", err)
 		os.Exit(1)
 	}
-	if fresh {
+	_, domainsErr := os.Stat(filepath.Join(stateDir, "domains.srs"))
+	_, subnetsErr := os.Stat(filepath.Join(stateDir, "subnets.srs"))
+	if fresh && domainsErr == nil && subnetsErr == nil {
 		slog.Info("rule-set is fresh, skipping")
 		return
 	}
@@ -42,7 +44,7 @@ func main() {
 	domains := ruleset.ParseDomains(domainsAll)
 	subnets := ruleset.ParseSubnets(community)
 
-	if err := ruleset.CompileAndPromote(singBoxBin, stateDir, ruleset.BuildRulesetJSON(domains, subnets)); err != nil {
+	if err := ruleset.CompileAndPromote(singBoxBin, stateDir, domains, subnets); err != nil {
 		slog.Error("compile and promote", "err", err)
 		os.Exit(1)
 	}

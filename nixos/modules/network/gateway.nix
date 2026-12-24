@@ -1,8 +1,14 @@
-{ ... }:
+{ lib, ... }:
 
 let
   wan = "enp3s0"; # порт в сторону провайдера (транспорт для PPPoE)
   lan = "eno1"; # порт в сторону WAN-порта роутера
+  # Отдельный замер WAN с nucbox и из LAN, без изменения путей TCP/UDP.
+  probeRules = lib.concatMap (server: map (interface: {
+    IncomingInterface = interface;
+    To = "${server}/32";
+    IPProtocol = "icmp";
+  }) [ "lo" lan ]) [ "1.1.1.1" "8.8.8.8" ];
 in
 {
   # WAN: IP не нужен, линк терминирует pppd (см. pppoe.nix)
@@ -17,11 +23,15 @@ in
     address = [ "192.168.2.1/24" ];
     networkConfig.LinkLocalAddressing = "no";
     linkConfig.RequiredForOnline = "routable";
+    # После Tailscale (52xx), перед auto_route sing-box (9000+).
+    routingPolicyRules = lib.imap0 (index: rule: rule // {
+      Priority = 8000 + index;
+      Table = 254; # main, default через ppp0
+    }) probeRules;
   };
 
   # домашняя сеть за роутером (192.168.1.0/24 за NAT Кинетика) ходит через нас:
-  # форварднутый TCP перехватывает sing-box (auto_redirect), остальное — прямой
-  # форвард с masquerade; так сеть живёт даже если split-vpn упал
+  # masquerade для исключений из TUN и при остановке split-vpn
   networking.nat = {
     enable = true;
     externalInterface = "ppp0";
