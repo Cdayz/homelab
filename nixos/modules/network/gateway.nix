@@ -3,12 +3,27 @@
 let
   wan = "enp3s0"; # порт в сторону провайдера (транспорт для PPPoE)
   lan = "eno1"; # порт в сторону WAN-порта роутера
-  # Отдельный замер WAN с nucbox и из LAN, без изменения путей TCP/UDP.
+  # ICMP для диагностики с nucbox и из LAN. TCP и DNS только для экспортера.
   probeRules = lib.concatMap (server: map (interface: {
     IncomingInterface = interface;
     To = "${server}/32";
     IPProtocol = "icmp";
-  }) [ "lo" lan ]) [ "1.1.1.1" "8.8.8.8" ];
+  }) [ "lo" lan ]) [ "1.1.1.1" "8.8.8.8" ] ++ [
+    {
+      IncomingInterface = "lo";
+      User = "blackbox-exporter";
+      To = "1.0.0.1/32";
+      IPProtocol = "tcp";
+      DestinationPort = 443;
+    }
+    {
+      IncomingInterface = "lo";
+      User = "blackbox-exporter";
+      To = "77.88.8.8/32";
+      IPProtocol = "udp";
+      DestinationPort = 53;
+    }
+  ];
 in
 {
   # WAN: IP не нужен, линк терминирует pppd (см. pppoe.nix)

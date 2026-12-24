@@ -15,6 +15,7 @@ import (
 
 	"homelab/nixos-tools/internal/metrics"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -33,7 +34,11 @@ func main() {
 		"split-vpn.service",
 	)
 
+	prometheus.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+		Name: "split_vpn_cpu_seconds_total", Help: "CPU seconds of the split-vpn.service cgroup.",
+	}, metrics.SplitCPUSeconds))
 	mux := http.NewServeMux()
+	mux.HandleFunc("/probe", metrics.Probe)
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		exporter.Refresh(time.Now())
 		promhttp.Handler().ServeHTTP(w, r)

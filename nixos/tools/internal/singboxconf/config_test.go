@@ -125,16 +125,17 @@ func TestBuildRoutesDomains(t *testing.T) {
 	require.True(t, parsed.DNS.Optimistic.Enabled)
 	require.Equal(t, "60s", parsed.DNS.Optimistic.Timeout)
 
-	fortnite := parsed.Route.Rules[4]
+	require.GreaterOrEqual(t, len(parsed.Route.Rules), 8)
+	fortnite := parsed.Route.Rules[6]
 	require.Equal(t, "udp", fortnite.Network, "fortnite rule is udp")
 	require.Equal(t, []int{22222}, fortnite.Port)
 	require.Equal(t, []string{"9000:9099", "15000:15099"}, fortnite.PortRange)
 
-	tcpRule := parsed.Route.Rules[5]
+	tcpRule := parsed.Route.Rules[7]
 	require.Equal(t, []string{"epicgames.com"}, tcpRule.DomainSuffix, "vpn-tcp domains routed")
 	require.Equal(t, "via-vpn", tcpRule.Outbound)
 
-	dnsRules := parsed.DNS.Rules
+	dnsRules := parsed.DNS.Rules[2:]
 	require.Equal(t, []string{"github.com"}, dnsRules[0].DomainSuffix, "resolve-direct first")
 	require.Equal(t, "direct-dns", dnsRules[0].Server)
 }
@@ -188,5 +189,54 @@ func TestDNSUsesOnlyDomainList(t *testing.T) {
 			require.Equal(t, []string{base + "domains.srs"}, dns)
 			require.Equal(t, []string{base + "domains.srs", base + "subnets.srs"}, route)
 		}
+	}
+}
+
+func TestLocalMonitoringProbes(t *testing.T) {
+	data, err := singboxconf.Build(testDomains(), grpcURI)
+	require.NoError(t, err)
+	var cfg struct {
+		Inbounds []struct {
+			Tag, Listen, Network string
+			Port                 int    `json:"listen_port"`
+			Host                 string `json:"override_address"`
+			Destination          int    `json:"override_port"`
+		}
+		Route struct {
+			Rules []struct {
+				Inbound          []string
+				Action, Outbound string
+			}
+		}
+		DNS struct {
+			Rules []struct {
+				Inbound []string
+				Server  string
+				NoCache bool `json:"disable_cache"`
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(data, &cfg))
+	ports := map[string]int{}
+	for _, in := range cfg.Inbounds {
+		if in.Network != "udp" {
+			continue
+		}
+		require.Equal(t, "127.0.0.1", in.Listen)
+		ports[in.Tag] = in.Port
+		if in.Tag == "stun-vless" {
+			require.Equal(t, "stun.cloudflare.com", in.Host)
+			require.Equal(t, 3478, in.Destination)
+		}
+	}
+	require.Equal(t, map[string]int{"stun-vless": 13478, "dns-cold": 15353, "dns-warm": 15354}, ports)
+	require.Equal(t, []string{"stun-vless"}, cfg.Route.Rules[0].Inbound)
+	require.Equal(t, "via-vpn", cfg.Route.Rules[0].Outbound)
+	require.Equal(t, "hijack-dns", cfg.Route.Rules[1].Action)
+	for i, tag := range []string{"dns-cold", "dns-warm"} {
+		require.Contains(t, cfg.Route.Rules[1].Inbound, tag)
+		require.Equal(t, []string{tag}, cfg.DNS.Rules[i].Inbound)
+		require.Equal(t, i == 0, cfg.DNS.Rules[i].NoCache)
+		require.Equal(t, "direct-dns", cfg.DNS.Rules[i].Server)
 	}
 }

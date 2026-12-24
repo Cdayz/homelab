@@ -195,11 +195,35 @@ Cloudflare-хостов (LE для ts.net-сертификата) с прова�
 (`HTTPS_PROXY=http://127.0.0.1:2080`, mixed inbound в make-singbox-конфиге).
 Сходственная тема: direct-хосты через tun доезжают, а напрямую — нет.
 
-- пробы blackbox: x.com (через туннель — «сплит жив»), github (direct),
-  1.1.1.1:443 (WAN; ICMP к публичным IP через tun не ходит, поэтому TCP),
-  DNS 77.88.8.8 (при поднятом tun перехватывается hijack-dns — меряет путь
-  домашних клиентов); линк к Кинетику — `node_network_up{device="eno1"}`
-  (Кинетик молчит на ICMP в свою WAN-сторону)
+На дашборде [nucbox network](https://nucbox.saiga-darter.ts.net/d/nucbox-network)
+сразу под статусами находятся четыре ряда графиков.
+
+| Ряд | Что измеряется |
+| --- | --- |
+| WAN | ICMP 1.1.1.1 и 8.8.8.8 каждую секунду, TCP 1.0.0.1:443 каждые 5 с. За 5 минут сравниваем долю успешных проб, доступность экспортера и p99 успешных проб. |
+| TUN и VLESS | Каждые 15 с HTTPS к github.com (direct) и cache.nixos.org/nix-cache-info (VLESS), без переходов по редиректам. STUN Binding к stun.cloudflare.com:3478 идёт через локальный UDP-вход sing-box и VLESS. |
+| DNS | A github.com напрямую к 77.88.8.8 и через два локальных UDP-входа sing-box. Cold отключает кэш sing-box, warm измеряет второй запрос после прогрева. У самого резолвера запись может оставаться в кэше. |
+| Host | Очереди qdisc из node_exporter, потери интерфейсов, softnet, TCP retransmits, переполнения UDP, softirq и CPU всей cgroup split-vpn. |
+
+При `up=0` Prometheus не получил результат, при `up=1` и `probe_success=0`
+сама проверка провалилась. В периоды без успешных проб p99 отсутствует.
+В TUN фаза connect может завершаться локально в gVisor. Время TLS включает
+ожидание удалённой стороны. Цели HTTPS разные, поэтому разница задержек
+также зависит от CDN. При остановке sing-box HTTPS может пойти напрямую.
+UDP RTT включает время создания сессии. Для warm-пробы выключен EDNS
+только в split-metrics. В sing-box 1.14.4 запрос с OPT может пройти мимо кэша.
+
+После выката проверить на nucbox от имени экспортера. Оба маршрута должны
+показывать ppp0. Из-под обычного пользователя ожидается split-vpn.
+
+```sh
+sudo -u blackbox-exporter ip route get 1.0.0.1 ipproto tcp dport 443
+sudo -u blackbox-exporter ip route get 77.88.8.8 ipproto udp dport 53
+```
+
+Эти пробы стартуют на nucbox. Состояние `eno1` показывает линк до Keenetic,
+а задержки от ПК до роутеров измеряются отдельно скриптом выше.
+
 - `split-vpn-metrics` — Go-экспортер (`nixos/tools`, 127.0.0.1:9117):
   возраст последнего успешного обновления и число доменов и подсетей, рестарты sing-box, exit последнего
   ruleset-прогона; собирается на каждый скрейп прометея

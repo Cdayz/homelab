@@ -25,23 +25,28 @@ type dnsServer struct {
 }
 
 type dnsRule struct {
+	Inbound      []string `json:"inbound,omitempty"`
+	DisableCache bool     `json:"disable_cache,omitempty"`
 	DomainSuffix []string `json:"domain_suffix"`
 	RuleSet      string   `json:"rule_set,omitempty"`
 	Server       string   `json:"server"`
 }
 
 type inbound struct {
-	Type          string   `json:"type"`
-	Tag           string   `json:"tag"`
-	InterfaceName string   `json:"interface_name,omitempty"`
-	Address       []string `json:"address,omitempty"`
-	AutoRoute     *bool    `json:"auto_route,omitempty"`
-	AutoRedirect  *bool    `json:"auto_redirect,omitempty"`
-	StrictRoute   *bool    `json:"strict_route,omitempty"`
-	Stack         string   `json:"stack,omitempty"`
-	Gso           *bool    `json:"gso,omitempty"`
-	Listen        string   `json:"listen,omitempty"`
-	ListenPort    uint16   `json:"listen_port,omitempty"`
+	Network         string   `json:"network,omitempty"`
+	OverrideAddress string   `json:"override_address,omitempty"`
+	OverridePort    uint16   `json:"override_port,omitempty"`
+	Type            string   `json:"type"`
+	Tag             string   `json:"tag"`
+	InterfaceName   string   `json:"interface_name,omitempty"`
+	Address         []string `json:"address,omitempty"`
+	AutoRoute       *bool    `json:"auto_route,omitempty"`
+	AutoRedirect    *bool    `json:"auto_redirect,omitempty"`
+	StrictRoute     *bool    `json:"strict_route,omitempty"`
+	Stack           string   `json:"stack,omitempty"`
+	Gso             *bool    `json:"gso,omitempty"`
+	Listen          string   `json:"listen,omitempty"`
+	ListenPort      uint16   `json:"listen_port,omitempty"`
 }
 
 type reality struct {
@@ -80,6 +85,7 @@ type vlessOutbound struct {
 }
 
 type routeRule struct {
+	Inbound      []string `json:"inbound,omitempty"`
 	Action       string   `json:"action,omitempty"`
 	Protocol     string   `json:"protocol,omitempty"`
 	IPIsPrivate  *bool    `json:"ip_is_private,omitempty"`
@@ -188,6 +194,9 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 				Gso:          boolPtr(false),
 			},
 			{Type: "mixed", Tag: "proxy-in", Listen: "127.0.0.1", ListenPort: 2080},
+			{Type: "direct", Tag: "dns-cold", Listen: "127.0.0.1", ListenPort: 15353, Network: "udp"},
+			{Type: "direct", Tag: "dns-warm", Listen: "127.0.0.1", ListenPort: 15354, Network: "udp"},
+			{Type: "direct", Tag: "stun-vless", Listen: "127.0.0.1", ListenPort: 13478, Network: "udp", OverrideAddress: "stun.cloudflare.com", OverridePort: 3478},
 		},
 		Outbounds: []any{
 			directOutbound{Type: "direct", Tag: "direct"},
@@ -197,6 +206,8 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 	cfg.Experimental.CacheFile = cacheFile{Enabled: true, Path: "/var/lib/split-vpn/cache.db"}
 
 	rules := []routeRule{
+		{Inbound: []string{"stun-vless"}, Outbound: "via-vpn"},
+		{Inbound: []string{"dns-cold", "dns-warm"}, Action: "hijack-dns"},
 		{Action: "sniff"},
 		{Action: "hijack-dns", Protocol: "dns"},
 		{IPIsPrivate: boolPtr(true), Outbound: "direct"},
@@ -230,6 +241,8 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 			{Type: "udp", Tag: "direct-dns", Server: "77.88.8.8"},
 		},
 		Rules: []dnsRule{
+			{Inbound: []string{"dns-cold"}, Server: "direct-dns", DisableCache: true},
+			{Inbound: []string{"dns-warm"}, Server: "direct-dns"},
 			{DomainSuffix: resolveDirect, Server: "direct-dns"},
 			{DomainSuffix: domains.Direct, Server: "direct-dns"},
 			{RuleSet: "antizapret", Server: "vpn-dns"},

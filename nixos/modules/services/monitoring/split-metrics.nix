@@ -7,6 +7,8 @@ in
   systemd.services.split-vpn-metrics = {
     description = "Export split-vpn/rule-set state as prometheus metrics";
     wantedBy = [ "multi-user.target" ];
+    # sing-box 1.14.4 bypasses its DNS cache for the OPT record sent by Go.
+    environment.GODEBUG = "netedns0=0";
     serviceConfig = {
       Type = "simple";
       ExecStart = "${tools}/bin/split-metrics";

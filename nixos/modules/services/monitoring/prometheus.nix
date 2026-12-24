@@ -11,12 +11,12 @@ let
       http_via_tunnel = {
         prober = "http";
         timeout = "10s";
-        http = { preferred_ip_protocol = "ip4"; };
+        http = { preferred_ip_protocol = "ip4"; follow_redirects = false; };
       };
       http_via_direct = {
         prober = "http";
         timeout = "10s";
-        http = { preferred_ip_protocol = "ip4"; };
+        http = { preferred_ip_protocol = "ip4"; follow_redirects = false; };
       };
       tcp_internet = {
         prober = "tcp";
@@ -36,22 +36,22 @@ let
     };
   };
 
-  # Для ICMP с самого nucbox в gateway.nix есть исключения из TUN.
+  # gateway.nix ограничивает обход TUN протоколом, адресом и UID экспортера.
   mkProbe =
     {
       job,
       module,
       target,
       path,
-      extraParams ? { },
+      exporter ? "127.0.0.1:9115",
       interval ? "30s",
     }:
     {
       job_name = job;
       metrics_path = "/probe";
       scrape_interval = interval;
-      scrape_timeout = if interval == "1s" then "950ms" else "10s";
-      params = { module = [ module ]; } // extraParams;
+      scrape_timeout = if interval == "1s" then "950ms" else if interval == "5s" then "4500ms" else "10s";
+      params = { module = [ module ]; };
       static_configs = [
         {
           targets = [ target ];
@@ -69,12 +69,19 @@ let
         }
         {
           target_label = "__address__";
-          replacement = "127.0.0.1:9115";
+          replacement = exporter;
         }
       ];
     };
 in
 {
+  # networkd resolves User= before the exporter starts.
+  users.groups.blackbox-exporter = { };
+  users.users.blackbox-exporter = {
+    isSystemUser = true;
+    group = "blackbox-exporter";
+  };
+
   services.prometheus = {
     enable = true;
     listenAddress = "127.0.0.1";
@@ -93,6 +100,7 @@ in
           "diskstats"
           "filesystem"
           "netstat"
+          "qdisc"
           "netclass"
           "hwmon"
         ];
@@ -129,27 +137,53 @@ in
       (mkProbe {
         job = "blackbox-http-tunnel";
         module = "http_via_tunnel";
-        target = "https://x.com";
-        path = "vpn-tunnel";
+        target = "https://cache.nixos.org/nix-cache-info";
+        path = "tun-vless";
+        interval = "15s";
       })
       (mkProbe {
         job = "blackbox-http-direct";
         module = "http_via_direct";
         target = "https://github.com";
-        path = "direct";
+        path = "tun-direct";
+        interval = "15s";
       })
       (mkProbe {
         job = "blackbox-tcp-wan";
         module = "tcp_internet";
-        target = "1.1.1.1:443";
+        target = "1.0.0.1:443";
+        interval = "5s";
         path = "wan";
       })
       (mkProbe {
         job = "blackbox-dns-direct";
         module = "dns_direct";
         target = "77.88.8.8:53";
-        path = "dns";
-        extraParams = { query = [ "github.com" ]; };
+        path = "dns-upstream";
+        interval = "15s";
+      })
+      (mkProbe {
+        job = "blackbox-dns-cold";
+        module = "dns_direct";
+        target = "127.0.0.1:15353";
+        path = "dns-cold";
+        interval = "15s";
+      })
+      (mkProbe {
+        job = "split-dns-warm";
+        module = "dns_warm";
+        target = "127.0.0.1:15354";
+        exporter = "127.0.0.1:9117";
+        path = "dns-warm";
+        interval = "15s";
+      })
+      (mkProbe {
+        job = "split-udp-vless";
+        module = "stun_vless";
+        target = "127.0.0.1:13478";
+        exporter = "127.0.0.1:9117";
+        path = "udp-vless";
+        interval = "15s";
       })
     ];
   };

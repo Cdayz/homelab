@@ -7,8 +7,8 @@
   "panels": [
     {
       "type": "stat",
-      "title": "VPN tunnel (x.com)",
-      "description": "HTTPS через VLESS-туннель. Красный = сплит мёртв.",
+      "title": "VLESS HTTPS (cache.nixos.org)",
+      "description": "HTTPS к nix-cache-info по правилу VPN. Проверяйте одновременно состояние TUN и самой цели.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
       "targets": [{ "expr": "probe_success{job=\"blackbox-http-tunnel\"}", "refId": "A" }],
@@ -30,7 +30,7 @@
     },
     {
       "type": "stat",
-      "title": "WAN TCP (1.1.1.1:443)",
+      "title": "WAN TCP (1.0.0.1:443)",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
       "targets": [{ "expr": "probe_success{job=\"blackbox-tcp-wan\"}", "refId": "A" }],
@@ -41,8 +41,8 @@
     },
     {
       "type": "stat",
-      "title": "DNS path (77.88.8.8)",
-      "description": "При поднятом tun перехватывается hijack-dns sing-box — меряет реальный путь домашних клиентов.",
+      "title": "DNS upstream (77.88.8.8)",
+      "description": "Прямой UDP-запрос экспортера к резолверу через ppp0.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
       "targets": [{ "expr": "probe_success{job=\"blackbox-dns-direct\"}", "refId": "A" }],
@@ -139,18 +139,158 @@
     },
     {
       "type": "timeseries",
+      "title": "WAN · probe success (5m)",
+      "description": "Успешные пробы среди полученных результатов. Тайм-аут самой пробы даёт 0.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 0, "y": 8, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "avg_over_time(probe_success{probe_path=\"wan\"}[5m])", "legendFormat": "{{instance}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "WAN · scrape up (5m)",
+      "description": "Доля успешных опросов экспортера. При сбое сбора probe_success может отсутствовать.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 8, "y": 8, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "avg_over_time(up{probe_path=\"wan\"}[5m])", "legendFormat": "{{instance}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "WAN · p99 success (5m)",
+      "description": "Длительность успешных проб. Смотрите вместе с probe success и scrape up.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 16, "y": 8, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "quantile_over_time(0.99, (probe_duration_seconds{probe_path=\"wan\"} and on(job,instance) (probe_success == 1) and on(job,instance) (up == 1))[5m:1s])", "legendFormat": "{{instance}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "TUN · CONNECT",
+      "description": "GitHub через direct и cache.nixos.org через VLESS. TCP connect завершается на gVisor. Время TLS включает ожидание удалённой стороны.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 0, "y": 16, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "probe_http_duration_seconds{phase=\"connect\",probe_path=~\"tun-.*\"} and on(job,instance) (probe_success == 1) and on() (node_network_up{device=\"split-vpn\"} == 1)", "legendFormat": "{{probe_path}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "TUN · TLS",
+      "description": "GitHub через direct и cache.nixos.org через VLESS. TCP connect завершается на gVisor. Время TLS включает ожидание удалённой стороны.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 8, "y": 16, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "probe_http_duration_seconds{phase=\"tls\",probe_path=~\"tun-.*\"} and on(job,instance) (probe_success == 1) and on() (node_network_up{device=\"split-vpn\"} == 1)", "legendFormat": "{{probe_path}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "VLESS · UDP RTT",
+      "description": "Один STUN Binding к stun.cloudflare.com через локальный вход sing-box. Включает установку пути через VLESS.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 16, "y": 16, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "probe_duration_seconds{probe_path=\"udp-vless\"} and on(job,instance) (probe_success == 1)", "legendFormat": "STUN", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "DNS · upstream / cold / warm",
+      "description": "A github.com. Cold отключает кэш sing-box. Warm измеряет второй запрос после прогрева. У самого резолвера есть собственный кэш.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 0, "y": 24, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "probe_duration_seconds{probe_path=~\"dns-.*\"} and on(job,instance) (probe_success == 1)", "legendFormat": "{{probe_path}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "TUN / DNS / UDP · probe success (5m)",
+      "description": "Доля успешных ответов. При остановке TUN HTTPS может выйти через обычный маршрут.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 8, "y": 24, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "avg_over_time(probe_success{probe_path=~\"tun-.*|dns-.*|udp-vless\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "TUN / DNS / UDP · scrape up (5m)",
+      "description": "Доступность обработчиков blackbox и split-metrics.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 16, "y": 24, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "avg_over_time(up{probe_path=~\"tun-.*|dns-.*|udp-vless\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "Host · qdisc",
+      "description": "Пакеты в очереди и байты backlog на момент опроса. Короткие пики могут пропадать между опросами.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 0, "y": 32, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "node_qdisc_current_queue_length{device=~\"eno1|enp3s0|split-vpn|ppp0\"}", "legendFormat": "packets {{device}}", "refId": "A"},
+        {"expr": "node_qdisc_backlog{device=~\"eno1|enp3s0|split-vpn|ppp0\"}", "legendFormat": "bytes {{device}}", "refId": "B"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "Host · drops / retransmits",
+      "description": "События в секунду. Счётчики разных уровней могут пересекаться.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 8, "y": 32, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "rate(node_qdisc_drops_total{device=~\"eno1|enp3s0|split-vpn|ppp0\"}[2m])", "legendFormat": "qdisc {{device}}", "refId": "A"},
+        {"expr": "rate(node_qdisc_requeues_total{device=~\"eno1|enp3s0|split-vpn|ppp0\"}[2m])", "legendFormat": "requeue {{device}}", "refId": "B"},
+        {"expr": "rate(node_network_receive_drop_total{device=~\"eno1|enp3s0|split-vpn|ppp0\"}[2m])", "legendFormat": "rx {{device}}", "refId": "C"},
+        {"expr": "rate(node_network_transmit_drop_total{device=~\"eno1|enp3s0|split-vpn|ppp0\"}[2m])", "legendFormat": "tx {{device}}", "refId": "D"},
+        {"expr": "rate(node_netstat_Tcp_RetransSegs[2m])", "legendFormat": "TCP retrans", "refId": "E"},
+        {"expr": "rate(node_netstat_Udp_RcvbufErrors[2m])", "legendFormat": "UDP rcvbuf", "refId": "F"},
+        {"expr": "sum(rate(node_softnet_dropped_total[2m]))", "legendFormat": "softnet", "refId": "G"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "pps", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "Host · CPU",
+      "description": "100% = одно логическое ядро. Cgroup split-vpn включает кратковременные процессы запуска.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 16, "y": 32, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "rate(split_vpn_cpu_seconds_total[2m])", "legendFormat": "sing-box unit", "refId": "A"},
+        {"expr": "sum(rate(node_cpu_seconds_total{mode=\"softirq\"}[2m]))", "legendFormat": "softirq total", "refId": "B"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
       "title": "Probe success",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
-      "targets": [{ "expr": "probe_success{job=~\"blackbox-.*\"}", "legendFormat": "{{job}}", "refId": "A" }],
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 40 },
+      "targets": [{ "expr": "probe_success{probe_path!=\"\"}", "legendFormat": "{{job}}", "refId": "A" }],
       "fieldConfig": { "defaults": { "min": 0, "max": 1, "custom": { "drawStyle": "stepAfter", "fillOpacity": 10 } }, "overrides": [] }
     },
     {
       "type": "timeseries",
       "title": "Probe duration",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
-      "targets": [{ "expr": "probe_duration_seconds{job=~\"blackbox-.*\"}", "legendFormat": "{{job}}", "refId": "A" }],
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 40 },
+      "targets": [{ "expr": "probe_duration_seconds{probe_path!=\"\"}", "legendFormat": "{{job}}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
     },
     {
@@ -158,7 +298,7 @@
       "title": "Interface traffic",
       "description": "ppp0 = WAN, eno1 = LAN-сегмент, split-vpn = tun sing-box, tailscale0 = tailnet.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 40 },
       "targets": [
         { "expr": "rate(node_network_receive_bytes_total{device=~\"ppp0|eno1|tailscale0|split-vpn\"}[5m])", "legendFormat": "rx {{device}}", "refId": "A" },
         { "expr": "rate(node_network_transmit_bytes_total{device=~\"ppp0|eno1|tailscale0|split-vpn\"}[5m])", "legendFormat": "tx {{device}}", "refId": "B" }
@@ -170,7 +310,7 @@
       "title": "Unit restarts (10m window)",
       "description": "Любая активность split-vpn / ruleset / pppd / tailscaled.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 48 },
       "targets": [
         {
           "expr": "changes(node_systemd_unit_state{name=~\"split-vpn.service|split-vpn-ruleset.service|pppd-isp.service|tailscaled.service\",state=\"activating\"}[10m])",
@@ -184,7 +324,7 @@
       "title": "split-vpn logs",
       "description": "sing-box, генерация ruleset, строка 'antizapret: N domains' в 04:40.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 24 },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 56 },
       "targets": [{ "expr": "{unit=~\"split-vpn.service|split-vpn-ruleset.service\"}", "refId": "A" }]
     },
     {
@@ -192,7 +332,7 @@
       "title": "pppd / tailscale logs",
       "description": "LCP-фейлы, PPPoE-дропы, tailscale-connectivity.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 24 },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 56 },
       "targets": [{ "expr": "{unit=~\"pppd-isp.service|tailscaled.service\"}", "refId": "A" }]
     }
   ],
