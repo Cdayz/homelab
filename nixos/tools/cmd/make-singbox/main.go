@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 
+	"homelab/nixos-tools/internal/ruleset"
 	"homelab/nixos-tools/internal/singboxconf"
 )
 
@@ -35,12 +36,9 @@ func main() {
 	}
 
 	build := singboxconf.Build
-	for _, name := range []string{"domains.srs", "subnets.srs"} {
-		if _, err := os.Stat("/var/lib/split-vpn/" + name); os.IsNotExist(err) {
-			slog.Warn("split lists unavailable, using legacy combined ruleset")
-			build = singboxconf.BuildLegacy
-			break
-		}
+	if !ruleset.HasSplit("/var/lib/split-vpn") {
+		slog.Warn("split lists unavailable, using legacy combined ruleset")
+		build = singboxconf.BuildLegacy
 	}
 	config, err := build(domains, string(uri))
 	if err != nil {

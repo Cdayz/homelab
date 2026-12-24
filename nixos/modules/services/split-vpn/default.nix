@@ -34,9 +34,8 @@ in
 
   systemd.services.split-vpn-ruleset = {
     description = "antizapret rule-set from antifilter.download";
-    after = [ "network-online.target" ];
+    after = [ "network-online.target" "split-vpn.service" ];
     wants = [ "network-online.target" ];
-    before = [ "split-vpn.service" ];
     wantedBy = [ "multi-user.target" ];
 
     path = [ pkgs.systemd ];
@@ -61,23 +60,18 @@ in
 
   systemd.services.split-vpn = {
     description = "Split VPN egress: openai + antizapret via vless, rest direct";
-    after = [
-      "network-online.target"
-      "split-vpn-ruleset.service"
-    ];
-    wants = [
-      "network-online.target"
-      # не requires: при недоступных источниках ruleset-oneshot фейлится,
-      # и стартовать надо на старом .srs, а не оставлять домашку без сплита
-      "split-vpn-ruleset.service"
-    ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
 
     serviceConfig = commonHardening // {
       Type = "simple";
       RuntimeDirectory = "split-vpn";
       StateDirectory = "split-vpn";
+      # Only a cold start without usable SRS needs a network fetch.
+      TimeoutStartSec = "15min";
       ExecStartPre = [
+        "${tools}/bin/ruleset --bootstrap /var/lib/split-vpn ${sing-box}/bin/sing-box"
         "${tools}/bin/make-singbox /run/split-vpn/config.json ${domainsFile} ${vlessUri}"
         "${sing-box}/bin/sing-box check -c /run/split-vpn/config.json"
       ];

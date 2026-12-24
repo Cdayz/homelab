@@ -6,8 +6,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -169,9 +173,74 @@ func BuildRulesetJSON(domains, subnets []string) []byte {
 	return encoded
 }
 
-// CompileAndPromote keeps the combined file for older NixOS generations.
-// Compile everything before replacing any working file. The combined file
-// is the freshness marker, so publish it last.
+func HasSplit(dir string) bool {
+	for _, name := range []string{"domains.srs", "subnets.srs"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// match decodes the complete binary even if the probe domain is absent.
+func readable(bin, path string) bool {
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	return exec.Command(bin, "rule-set", "match", "-f", "binary", path, "probe.invalid").Run() == nil
+}
+
+// LocalReady never fetches. Prefer the current pair, then its backups, then legacy.
+func LocalReady(bin, dir string) bool {
+	usable := func(name string) bool {
+		path := filepath.Join(dir, name)
+		if readable(bin, path) {
+			return true
+		}
+		if !readable(bin, path+".prev") {
+			return false
+		}
+		if err := os.Rename(path+".prev", path); err != nil {
+			return false
+		}
+		if err := os.Remove(filepath.Join(dir, "last-success")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("cannot invalidate freshness marker", "err", err)
+		}
+		slog.Warn("restored previous rule-set", "name", name)
+		return true
+	}
+	for _, name := range []string{"domains.srs", "subnets.srs"} {
+		if usable(name) {
+			continue
+		}
+		if !usable("antizapret.srs") {
+			return false
+		}
+		// make-singbox selects legacy only when the split pair is incomplete.
+		if HasSplit(dir) {
+			path := filepath.Join(dir, name)
+			if err := os.Rename(path, path+".broken"); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	return true
+}
+
+func digest(path string) ([sha256.Size]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return [sha256.Size]byte(h.Sum(nil)), err
+}
+
+// CompileAndPromote validates all outputs before publishing. Each changed file
+// is atomically replaced, leaving the previous inode available for recovery.
 func CompileAndPromote(singBoxBin, stateDir string, domains, subnets []string) error {
 	if len(domains) == 0 || len(subnets) == 0 {
 		return fmt.Errorf("refusing empty domain or subnet list")
@@ -196,10 +265,40 @@ func CompileAndPromote(singBoxBin, stateDir string, domains, subnets []string) e
 			return fmt.Errorf("compile %s: %w: %s", file.name, err, out)
 		}
 	}
+	var changed []string
 	for _, file := range files {
-		if err := os.Rename(filepath.Join(staging, file.name), filepath.Join(stateDir, file.name)); err != nil {
-			return fmt.Errorf("promote %s: %w", file.name, err)
+		next := filepath.Join(staging, file.name)
+		current := filepath.Join(stateDir, file.name)
+		sum, err := digest(next)
+		if err != nil {
+			return err
+		}
+		old, err := digest(current)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil && sum == old {
+			continue
+		}
+		if !readable(singBoxBin, next) {
+			return fmt.Errorf("invalid compiled list %s", file.name)
+		}
+		if err == nil && readable(singBoxBin, current) {
+			backup := next + ".prev"
+			if err := os.Link(current, backup); err != nil {
+				return err
+			}
+			if err := os.Rename(backup, current+".prev"); err != nil {
+				return err
+			}
+		}
+		changed = append(changed, file.name)
+	}
+	for _, name := range changed {
+		if err := os.Rename(filepath.Join(staging, name), filepath.Join(stateDir, name)); err != nil {
+			return fmt.Errorf("promote %s: %w", name, err)
 		}
 	}
-	return nil
+	slog.Info("rule-set refresh", "changed", changed)
+	return os.WriteFile(filepath.Join(stateDir, "last-success"), []byte("ok\n"), 0600)
 }

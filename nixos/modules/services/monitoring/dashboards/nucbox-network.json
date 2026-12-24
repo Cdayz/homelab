@@ -110,7 +110,7 @@
     {
       "type": "stat",
       "title": "Ruleset age, h",
-      "description": "Свежесть antizapret.srs. Обновление ежедневное в 04:40. Жёлтый >26ч — таймер не отработал, красный >50ч.",
+      "description": "Время с последнего успешного обновления списков. Обновление ежедневное в 04:40. Жёлтый >26ч — таймер не отработал, красный >50ч.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 4 },
       "targets": [{ "expr": "(time() - split_vpn_ruleset_mtime_seconds) / 3600", "refId": "A" }],

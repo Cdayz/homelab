@@ -28,7 +28,7 @@ func main() {
 	defer stop()
 
 	exporter := metrics.New(
-		"/var/lib/split-vpn/antizapret.srs",
+		"/var/lib/split-vpn/last-success",
 		"split-vpn-ruleset.service",
 		"split-vpn.service",
 	)

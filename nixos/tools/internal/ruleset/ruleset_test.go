@@ -82,6 +82,7 @@ func TestCompileAndPromote(t *testing.T) {
 	// Echo the compiler input so we can inspect the contents of each file.
 	require.NoError(t, os.WriteFile(compiler, []byte(`#!/bin/sh
 set -eu
+if [ "$2" = match ]; then grep -q version "$5"; exit; fi
 test "$3" = stdin
 cat > "$5"
 `), 0700))
@@ -100,6 +101,23 @@ cat > "$5"
 		}
 	}
 	check()
+	stat := func(name string) os.FileInfo {
+		info, err := os.Stat(filepath.Join(dir, name))
+		require.NoError(t, err)
+		return info
+	}
+	prevDomain, prevIP := stat("domains.srs"), stat("subnets.srs")
+	require.NoError(t, ruleset.CompileAndPromote(compiler, dir, domains, ips))
+	require.True(t, os.SameFile(prevDomain, stat("domains.srs")))
+	require.True(t, os.SameFile(prevIP, stat("subnets.srs")))
+	require.NoFileExists(t, filepath.Join(dir, "domains.srs.prev"))
+	require.NoError(t, ruleset.CompileAndPromote(compiler, dir, []string{"other.example"}, ips))
+	require.True(t, os.SameFile(prevDomain, stat("domains.srs.prev")))
+	require.True(t, os.SameFile(prevIP, stat("subnets.srs")))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "domains.srs"), []byte("broken"), 0600))
+	require.True(t, ruleset.LocalReady(compiler, dir))
+	require.True(t, os.SameFile(prevDomain, stat("domains.srs")))
+	require.NoError(t, ruleset.CompileAndPromote(compiler, dir, domains, ips))
 	require.Error(t, ruleset.CompileAndPromote(compiler, dir, domains, nil))
 	require.NoError(t, os.WriteFile(compiler, []byte(`#!/bin/sh
 case "$5" in */subnets.srs) exit 1 ;; esac

@@ -37,10 +37,10 @@ func New(srsPath, rulesetUnit, vpnUnit string) *Exporter {
 		vpnUnit:     vpnUnit,
 	}
 	exporter.RulesetMTime = promauto.NewGauge(prometheus.GaugeOpts{
-		Name: "split_vpn_ruleset_mtime_seconds", Help: "epoch mtime of antizapret.srs",
+		Name: "split_vpn_ruleset_mtime_seconds", Help: "epoch mtime of last successful rule-set refresh",
 	})
 	exporter.RulesetAge = promauto.NewGauge(prometheus.GaugeOpts{
-		Name: "split_vpn_ruleset_age_seconds", Help: "age of antizapret.srs in seconds",
+		Name: "split_vpn_ruleset_age_seconds", Help: "age of last successful rule-set refresh in seconds",
 	})
 	exporter.RulesetDomains = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "split_vpn_ruleset_domains", Help: "domains in last ruleset",
