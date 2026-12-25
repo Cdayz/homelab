@@ -74,14 +74,15 @@ type grpcTransport struct {
 }
 
 type vlessOutbound struct {
-	Type       string         `json:"type"`
-	Tag        string         `json:"tag"`
-	Server     string         `json:"server"`
-	ServerPort uint16         `json:"server_port"`
-	UUID       string         `json:"uuid"`
-	TLS        tlsOutbound    `json:"tls"`
-	Flow       string         `json:"flow,omitempty"`
-	Transport  *grpcTransport `json:"transport,omitempty"`
+	RoutingMark int            `json:"routing_mark"`
+	Type        string         `json:"type"`
+	Tag         string         `json:"tag"`
+	Server      string         `json:"server"`
+	ServerPort  uint16         `json:"server_port"`
+	UUID        string         `json:"uuid"`
+	TLS         tlsOutbound    `json:"tls"`
+	Flow        string         `json:"flow,omitempty"`
+	Transport   *grpcTransport `json:"transport,omitempty"`
 }
 
 type routeRule struct {
@@ -181,6 +182,15 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 		resolveDirect = []string{}
 	}
 
+	// Separate gRPC connection so bulk transfers cannot stall game streams.
+	// Socket marks identify the three transports in ss without relying on port order.
+	outbound.RoutingMark = 0x5b01
+	game := outbound
+	game.RoutingMark = 0x5b02
+	dns := outbound
+	dns.Tag = "dns-transport"
+	dns.RoutingMark = 0x5b03
+	game.Tag = "game-vpn"
 	cfg := config{
 		Log: logSection{Level: "info", Timestamp: true},
 		Inbounds: []inbound{
@@ -197,29 +207,30 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 			{Type: "direct", Tag: "dns-cold", Listen: "127.0.0.1", ListenPort: 15353, Network: "udp"},
 			{Type: "direct", Tag: "dns-warm", Listen: "127.0.0.1", ListenPort: 15354, Network: "udp"},
 			{Type: "direct", Tag: "stun-vless", Listen: "127.0.0.1", ListenPort: 13478, Network: "udp", OverrideAddress: "stun.cloudflare.com", OverridePort: 3478},
+			{Type: "direct", Tag: "stun-game", Listen: "127.0.0.1", ListenPort: 13479, Network: "udp", OverrideAddress: "stun.cloudflare.com", OverridePort: 3478},
+			{Type: "direct", Tag: "dns-vpn", Listen: "127.0.0.1", ListenPort: 15355, Network: "udp"},
 		},
 		Outbounds: []any{
 			directOutbound{Type: "direct", Tag: "direct"},
-			outbound,
+			outbound, game, dns,
 		},
 	}
 	cfg.Experimental.CacheFile = cacheFile{Enabled: true, Path: "/var/lib/split-vpn/cache.db"}
 
+	// Skip sniffing for match ports, keeping private destinations local.
+	match := routeRule{SourceIPCIDR: []string{"192.168.2.2/32"}, Network: "udp", Port: []uint16{22222}, PortRange: []string{"9000:9099", "15000:15099"}, Outbound: "game-vpn"}
+	localMatch := match
+	localMatch.IPIsPrivate = boolPtr(true)
+	localMatch.Outbound = "direct"
 	rules := []routeRule{
 		{Inbound: []string{"stun-vless"}, Outbound: "via-vpn"},
-		{Inbound: []string{"dns-cold", "dns-warm"}, Action: "hijack-dns"},
+		{Inbound: []string{"dns-cold", "dns-warm", "dns-vpn"}, Action: "hijack-dns"},
+		{Inbound: []string{"stun-game"}, Outbound: "game-vpn"},
+		localMatch, match,
 		{Action: "sniff"},
 		{Action: "hijack-dns", Protocol: "dns"},
 		{IPIsPrivate: boolPtr(true), Outbound: "direct"},
 		{DomainSuffix: domains.Direct, Outbound: "direct"},
-		// Порты матчей Fortnite. За NAT Keenetic виден весь домашний LAN.
-		{
-			SourceIPCIDR: []string{"192.168.2.2/32"},
-			Network:      "udp",
-			Port:         []uint16{22222},
-			PortRange:    []string{"9000:9099", "15000:15099"},
-			Outbound:     "via-vpn",
-		},
 		{Network: "tcp", DomainSuffix: domains.VPNTCP, Outbound: "via-vpn"},
 		{RuleSet: "antizapret", Outbound: "via-vpn"},
 	}
@@ -237,12 +248,13 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 		Optimistic: optimisticCache{Enabled: true, Timeout: "60s"},
 		Strategy:   "ipv4_only",
 		Servers: []dnsServer{
-			{Type: "https", Tag: "vpn-dns", Server: "9.9.9.9", Detour: "via-vpn"},
+			{Type: "https", Tag: "vpn-dns", Server: "1.1.1.1", Detour: "dns-transport"},
 			{Type: "udp", Tag: "direct-dns", Server: "77.88.8.8"},
 		},
 		Rules: []dnsRule{
 			{Inbound: []string{"dns-cold"}, Server: "direct-dns", DisableCache: true},
 			{Inbound: []string{"dns-warm"}, Server: "direct-dns"},
+			{Inbound: []string{"dns-vpn"}, Server: "vpn-dns", DisableCache: true},
 			{DomainSuffix: resolveDirect, Server: "direct-dns"},
 			{DomainSuffix: domains.Direct, Server: "direct-dns"},
 			{RuleSet: "antizapret", Server: "vpn-dns"},

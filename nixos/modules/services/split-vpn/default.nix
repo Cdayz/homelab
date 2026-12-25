@@ -32,6 +32,47 @@ in
     restartUnits = [ "split-vpn.service" ];
   };
 
+  # Direct UDP sockets on ppp0 overflowed at the old 208 KiB receive limit.
+  # This is the default for new sockets; TCP has separate tcp_rmem settings.
+  boot.kernel.sysctl."net.core.rmem_default" = 1048576;
+
+  # Apply only to the current VLESS endpoint. Reapply on PPPoE reconnect.
+  services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="net", KERNEL=="ppp0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="split-vpn-tcp.service"
+  '';
+  systemd.services.split-vpn-tcp = {
+    description = "Reduce TCP retransmission delay to the VLESS endpoint";
+    wantedBy = [ "split-vpn.service" ];
+    bindsTo = [ "sys-subsystem-net-devices-ppp0.device" ];
+    partOf = [ "split-vpn.service" ];
+    after = [ "sys-subsystem-net-devices-ppp0.device" "split-vpn.service" ];
+    unitConfig.ConditionPathExists = "/run/split-vpn/config.json";
+    path = [ pkgs.iproute2 pkgs.jq pkgs.getent ];
+    serviceConfig = commonHardening // {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      RuntimeDirectory = "split-vpn-tcp";
+      CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+      Restart = "on-failure";
+      RestartSec = "10s";
+    };
+    script = ''
+      server=$(jq -er '.outbounds[] | select(.tag == "via-vpn") | .server' /run/split-vpn/config.json)
+      # The provider uses a hostname. Select its first IPv4 address.
+      addresses=$(getent ahostsv4 "$server")
+      read -r server _ <<< "$addresses"
+      [[ "$server" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || exit 1
+      ip route add "$server/32" dev ppp0 metric 177 rto_min 60ms
+      echo "$server" > "$RUNTIME_DIRECTORY/server"
+    '';
+    preStop = ''
+      if [[ -f "$RUNTIME_DIRECTORY/server" ]]; then
+        read -r server < "$RUNTIME_DIRECTORY/server"
+        ip route del "$server/32" dev ppp0 metric 177 || true
+      fi
+    '';
+  };
+
   systemd.services.split-vpn-ruleset = {
     description = "antizapret rule-set from antifilter.download";
     after = [ "network-online.target" "split-vpn.service" ];

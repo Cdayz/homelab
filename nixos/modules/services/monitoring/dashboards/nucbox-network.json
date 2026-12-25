@@ -199,7 +199,8 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": {"x": 16, "y": 16, "w": 8, "h": 8},
       "targets": [
-        {"expr": "probe_duration_seconds{probe_path=\"udp-vless\"} and on(job,instance) (probe_success == 1)", "legendFormat": "STUN", "refId": "A"}
+        {"expr": "probe_duration_seconds{probe_path=\"udp-vless\"} and on(job,instance) (probe_success == 1)", "legendFormat": "STUN", "refId": "A"},
+        {"expr": "probe_duration_seconds{probe_path=\"udp-game\"} and on(job,instance) (probe_success == 1)", "legendFormat": "STUN game", "refId": "B"}
       ],
       "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
     },
@@ -221,7 +222,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": {"x": 8, "y": 24, "w": 8, "h": 8},
       "targets": [
-        {"expr": "avg_over_time(probe_success{probe_path=~\"tun-.*|dns-.*|udp-vless\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
+        {"expr": "avg_over_time(probe_success{probe_path=~\"tun-.*|dns-.*|udp-.*\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
       ],
       "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
     },
@@ -232,7 +233,7 @@
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": {"x": 16, "y": 24, "w": 8, "h": 8},
       "targets": [
-        {"expr": "avg_over_time(up{probe_path=~\"tun-.*|dns-.*|udp-vless\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
+        {"expr": "avg_over_time(up{probe_path=~\"tun-.*|dns-.*|udp-.*\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
       ],
       "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
     },
@@ -318,6 +319,21 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "type": "timeseries",
+      "title": "VLESS · повторные передачи TCP в секунду",
+      "description": "Счётчики активных сокетов сбрасываются при переподключении. Короткие соединения между опросами могут быть пропущены.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 16, "x": 0, "y": 65 },
+      "targets": [{ "expr": "rate(split_vpn_tcp_retransmissions_total[2m])", "legendFormat": "{{tunnel}}", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "VLESS · активные TCP-соединения",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 65 },
+      "targets": [{ "expr": "split_vpn_tcp_connections", "legendFormat": "{{tunnel}}", "refId": "A" }]
     },
     {
       "type": "logs",

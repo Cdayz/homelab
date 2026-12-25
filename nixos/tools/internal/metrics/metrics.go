@@ -3,6 +3,7 @@
 package metrics
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strconv"
@@ -126,4 +127,65 @@ func parseInts(line string) []int64 {
 		}
 	}
 	return out
+}
+
+// TCPCollector reads socket marks set by singboxconf. Never expose peer addresses.
+type TCPCollector struct{}
+
+var (
+	retrans = prometheus.NewDesc("split_vpn_tcp_retransmissions_total", "TCP retransmissions on established VLESS sockets, reset on reconnect.", []string{"tunnel"}, nil)
+	sockets = prometheus.NewDesc("split_vpn_tcp_connections", "Established VLESS TCP sockets.", []string{"tunnel"}, nil)
+)
+
+func (TCPCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- retrans
+	ch <- sockets
+}
+
+func (TCPCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "ss", "-HteinO", "state", "established").Output()
+	if err != nil {
+		return
+	}
+	totals := parseTCP(string(output))
+	for _, name := range []string{"main", "game", "dns"} {
+		v := totals[name]
+		ch <- prometheus.MustNewConstMetric(sockets, prometheus.GaugeValue, float64(v.connections), name)
+		if v.connections > 0 {
+			ch <- prometheus.MustNewConstMetric(retrans, prometheus.CounterValue, float64(v.retries), name)
+		}
+	}
+}
+
+type tcpStats struct{ connections, retries uint64 }
+
+func parseTCP(output string) map[string]tcpStats {
+	totals := map[string]tcpStats{}
+	for line := range strings.SplitSeq(output, "\n") {
+		var name string
+		var count uint64
+		for _, field := range strings.Fields(line) {
+			switch field {
+			case "fwmark:0x5b01":
+				name = "main"
+			case "fwmark:0x5b02":
+				name = "game"
+			case "fwmark:0x5b03":
+				name = "dns"
+			}
+			if pair, ok := strings.CutPrefix(field, "retrans:"); ok {
+				_, total, _ := strings.Cut(pair, "/")
+				count, _ = strconv.ParseUint(total, 10, 64)
+			}
+		}
+		if name != "" {
+			v := totals[name]
+			v.connections++
+			v.retries += count
+			totals[name] = v
+		}
+	}
+	return totals
 }

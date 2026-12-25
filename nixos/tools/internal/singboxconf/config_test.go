@@ -28,6 +28,7 @@ func TestBuildVlessOutboundFull(t *testing.T) {
 
 	var parsed struct {
 		Outbounds []struct {
+			Mark       int    `json:"routing_mark"`
 			Type       string `json:"type"`
 			Tag        string `json:"tag"`
 			Server     string `json:"server"`
@@ -53,8 +54,20 @@ func TestBuildVlessOutboundFull(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(config, &parsed), "unmarshal config")
 
-	require.Len(t, parsed.Outbounds, 2, "direct + vless")
+	require.Len(t, parsed.Outbounds, 4, "direct + general, game and DNS VLESS")
 	vless := parsed.Outbounds[1]
+	game := parsed.Outbounds[2]
+	require.Equal(t, "game-vpn", game.Tag)
+	require.Equal(t, 0x5b01, vless.Mark)
+	require.Equal(t, 0x5b02, game.Mark)
+	dns := parsed.Outbounds[3]
+	require.Equal(t, 0x5b03, dns.Mark)
+	require.Equal(t, "dns-transport", dns.Tag)
+	dns.Mark, dns.Tag = vless.Mark, vless.Tag
+	require.Equal(t, vless, dns)
+	game.Mark = vless.Mark
+	game.Tag = vless.Tag
+	require.Equal(t, vless, game)
 	require.Equal(t, "vless", vless.Type)
 	require.Equal(t, "node43.example.ru", vless.Server, "host lowercased")
 	require.Equal(t, 8443, vless.ServerPort)
@@ -101,6 +114,7 @@ func TestBuildRoutesDomains(t *testing.T) {
 
 	var parsed struct {
 		DNS struct {
+			Servers    []struct{ Detour string }
 			Optimistic struct {
 				Enabled bool   `json:"enabled"`
 				Timeout string `json:"timeout"`
@@ -112,6 +126,8 @@ func TestBuildRoutesDomains(t *testing.T) {
 		} `json:"dns"`
 		Route struct {
 			Rules []struct {
+				Action       string
+				Private      bool     `json:"ip_is_private"`
 				Network      string   `json:"network"`
 				Port         []int    `json:"port"`
 				PortRange    []string `json:"port_range"`
@@ -125,17 +141,22 @@ func TestBuildRoutesDomains(t *testing.T) {
 	require.True(t, parsed.DNS.Optimistic.Enabled)
 	require.Equal(t, "60s", parsed.DNS.Optimistic.Timeout)
 
-	require.GreaterOrEqual(t, len(parsed.Route.Rules), 8)
-	fortnite := parsed.Route.Rules[6]
+	require.GreaterOrEqual(t, len(parsed.Route.Rules), 10)
+	require.Equal(t, "dns-transport", parsed.DNS.Servers[0].Detour)
+	require.True(t, parsed.Route.Rules[3].Private)
+	require.Equal(t, "direct", parsed.Route.Rules[3].Outbound)
+	require.Equal(t, "sniff", parsed.Route.Rules[5].Action)
+	fortnite := parsed.Route.Rules[4]
+	require.Equal(t, "game-vpn", fortnite.Outbound)
 	require.Equal(t, "udp", fortnite.Network, "fortnite rule is udp")
 	require.Equal(t, []int{22222}, fortnite.Port)
 	require.Equal(t, []string{"9000:9099", "15000:15099"}, fortnite.PortRange)
 
-	tcpRule := parsed.Route.Rules[7]
+	tcpRule := parsed.Route.Rules[9]
 	require.Equal(t, []string{"epicgames.com"}, tcpRule.DomainSuffix, "vpn-tcp domains routed")
 	require.Equal(t, "via-vpn", tcpRule.Outbound)
 
-	dnsRules := parsed.DNS.Rules[2:]
+	dnsRules := parsed.DNS.Rules[3:]
 	require.Equal(t, []string{"github.com"}, dnsRules[0].DomainSuffix, "resolve-direct first")
 	require.Equal(t, "direct-dns", dnsRules[0].Server)
 }
@@ -224,15 +245,20 @@ func TestLocalMonitoringProbes(t *testing.T) {
 		}
 		require.Equal(t, "127.0.0.1", in.Listen)
 		ports[in.Tag] = in.Port
-		if in.Tag == "stun-vless" {
+		if in.Tag == "stun-vless" || in.Tag == "stun-game" {
 			require.Equal(t, "stun.cloudflare.com", in.Host)
 			require.Equal(t, 3478, in.Destination)
 		}
 	}
-	require.Equal(t, map[string]int{"stun-vless": 13478, "dns-cold": 15353, "dns-warm": 15354}, ports)
+	require.Equal(t, map[string]int{"stun-vless": 13478, "dns-cold": 15353, "dns-warm": 15354, "dns-vpn": 15355, "stun-game": 13479}, ports)
 	require.Equal(t, []string{"stun-vless"}, cfg.Route.Rules[0].Inbound)
 	require.Equal(t, "via-vpn", cfg.Route.Rules[0].Outbound)
 	require.Equal(t, "hijack-dns", cfg.Route.Rules[1].Action)
+	require.Equal(t, "game-vpn", cfg.Route.Rules[2].Outbound)
+	require.Contains(t, cfg.Route.Rules[1].Inbound, "dns-vpn")
+	require.Equal(t, []string{"dns-vpn"}, cfg.DNS.Rules[2].Inbound)
+	require.True(t, cfg.DNS.Rules[2].NoCache)
+	require.Equal(t, "vpn-dns", cfg.DNS.Rules[2].Server)
 	for i, tag := range []string{"dns-cold", "dns-warm"} {
 		require.Contains(t, cfg.Route.Rules[1].Inbound, tag)
 		require.Equal(t, []string{tag}, cfg.DNS.Rules[i].Inbound)

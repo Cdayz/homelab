@@ -24,6 +24,8 @@ func Probe(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Query().Get("module") {
 	case "dns_warm":
 		d, err = warmDNS(ctx, "127.0.0.1:15354")
+	case "stun_game":
+		d, err = stun(ctx, "127.0.0.1:13479")
 	case "stun_vless":
 		d, err = stun(ctx, "127.0.0.1:13478")
 	default:

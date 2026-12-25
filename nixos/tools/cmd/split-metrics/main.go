@@ -28,6 +28,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
+	prometheus.MustRegister(metrics.TCPCollector{})
 	exporter := metrics.New(
 		"/var/lib/split-vpn/last-success",
 		"split-vpn-ruleset.service",

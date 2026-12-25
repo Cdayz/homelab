@@ -170,6 +170,13 @@ in
         interval = "15s";
       })
       (mkProbe {
+        job = "blackbox-dns-vpn";
+        module = "dns_direct";
+        target = "127.0.0.1:15355";
+        path = "dns-vpn";
+        interval = "15s";
+      })
+      (mkProbe {
         job = "split-dns-warm";
         module = "dns_warm";
         target = "127.0.0.1:15354";
@@ -183,6 +190,14 @@ in
         target = "127.0.0.1:13478";
         exporter = "127.0.0.1:9117";
         path = "udp-vless";
+        interval = "15s";
+      })
+      (mkProbe {
+        job = "split-udp-game";
+        module = "stun_game";
+        target = "127.0.0.1:13479";
+        exporter = "127.0.0.1:9117";
+        path = "udp-game";
         interval = "15s";
       })
     ];

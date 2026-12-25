@@ -69,3 +69,13 @@ func TestProbeRejectsUnknownModule(t *testing.T) {
 	Probe(w, httptest.NewRequest("GET", "/probe?module=unknown", nil))
 	require.Equal(t, 400, w.Code)
 }
+
+func TestTCPMarks(t *testing.T) {
+	got := parseTCP(`0 0 fwmark:0x5b01 cubic retrans:1/34
+0 0 fwmark:0x5b02 cubic
+0 0 fwmark:0x5b03 cubic retrans:0/5
+0 0 fwmark:0x5b03 cubic retrans:0/2
+0 0 fwmark:0x80000 cubic retrans:0/99
+0 0 cubic retrans:0/888`)
+	require.Equal(t, map[string]tcpStats{"main": {1, 34}, "game": {1, 0}, "dns": {2, 7}}, got)
+}
