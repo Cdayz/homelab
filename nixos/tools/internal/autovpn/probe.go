@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -54,11 +56,13 @@ type ProbeResult struct {
 }
 
 type ProbeConfig struct {
-	DialTimeout time.Duration
-	TLSTimeout  time.Duration
-	StallWindow time.Duration
-	MaxBody     int64
-	UserAgent   string
+	DialTimeout  time.Duration
+	TLSTimeout   time.Duration
+	StallWindow  time.Duration
+	MaxBody      int64
+	UserAgent    string
+	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
+	ForbiddenIPs []netip.Addr
 }
 
 func DefaultProbeConfig() ProbeConfig {
@@ -72,8 +76,62 @@ func DefaultProbeConfig() ProbeConfig {
 }
 
 // Probe fetches GET / over TLS to a pinned IP with SNI set to host, routing
-// the connection through the given pinned sing-box inbound.
+// the connection through the given pinned sing-box inbound. A single
+// same-site redirect (exact host or www crossover) is followed once to the
+// real page; cross-domain and plaintext targets are recorded, not followed.
 func Probe(ctx context.Context, route Route, proxyAddr, host, ip string, cfg ProbeConfig) ProbeResult {
+	result := probeOnce(ctx, route, proxyAddr, host, ip, "/", cfg)
+	if result.Outcome != OutcomeRedirect || cfg.Resolve == nil {
+		return result
+	}
+	target, path, ok := redirectTarget(host, result.Detail)
+	if !ok {
+		return result
+	}
+	addrs, err := cfg.Resolve(ctx, target)
+	if err != nil {
+		result.Detail = "redirect resolve: " + err.Error()
+		return result
+	}
+	public := PublicIPs(addrs, cfg.ForbiddenIPs)
+	if len(public) == 0 {
+		result.Detail = "redirect target has no public address"
+		return result
+	}
+	followed := probeOnce(ctx, route, proxyAddr, target, public[0].String(), path, cfg)
+	followed.Detail = strings.TrimPrefix("redirect→"+target+": "+followed.Detail, ": ")
+	return followed
+}
+
+// redirectTarget resolves a Location header against the original host; ok is
+// false for cross-domain and plaintext http targets.
+func redirectTarget(host, location string) (target, path string, ok bool) {
+	if location == "" {
+		return "", "", false
+	}
+	if strings.HasPrefix(location, "/") {
+		return host, location, true
+	}
+	parsed, err := url.Parse(location)
+	if err != nil || parsed.Host == "" {
+		return "", "", false
+	}
+	if parsed.Scheme != "https" {
+		return "", "", false
+	}
+	sameSite := parsed.Host == host ||
+		parsed.Host == "www."+host ||
+		host == "www."+parsed.Host
+	if !sameSite {
+		return "", "", false
+	}
+	if parsed.Path == "" {
+		parsed.Path = "/"
+	}
+	return parsed.Host, parsed.Path, true
+}
+
+func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path string, cfg ProbeConfig) ProbeResult {
 	result := ProbeResult{Route: route}
 
 	proxyConn, err := dialContext(ctx, proxyAddr, cfg.DialTimeout)
@@ -109,8 +167,8 @@ func Probe(ctx context.Context, route Route, proxyAddr, host, ip string, cfg Pro
 	defer tlsConn.Close()
 
 	request := fmt.Sprintf(
-		"GET / HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: text/html\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n",
-		host, cfg.UserAgent)
+		"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: text/html\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n",
+		path, host, cfg.UserAgent)
 	if _, err := tlsConn.Write([]byte(request)); err != nil {
 		result.Outcome = OutcomeProbeError
 		result.Detail = fmt.Sprintf("write request: %v", err)

@@ -87,6 +87,11 @@ func watch(args []string) {
 	}
 
 	forbiddenAddrs := parseAddrs(*forbidden)
+	probeCfg := autovpn.DefaultProbeConfig()
+	probeCfg.Resolve = func(ctx context.Context, host string) ([]netip.Addr, error) {
+		return autovpn.Resolve(ctx, *directDNS, host)
+	}
+	probeCfg.ForbiddenIPs = forbiddenAddrs
 	cfg := autovpn.Config{
 		ClashAPIAddr:        *clashAPI,
 		ClashAPISecret:      secret,
@@ -103,7 +108,7 @@ func watch(args []string) {
 		ForbiddenIPs:        forbiddenAddrs,
 		Detector:            autovpn.DefaultDetectorConfig(),
 		Policy:              autovpn.DefaultPolicyConfig(),
-		Probe:               autovpn.DefaultProbeConfig(),
+		Probe:               probeCfg,
 		MaxConcurrentProbes: 2,
 		ProbeRate:           6 * time.Second,
 		RecheckInterval:     10 * time.Minute,

@@ -268,6 +268,31 @@ func TestRuleSetsWriteSeedAndIdempotence(t *testing.T) {
 	require.False(t, changed, "identical content is not rewritten")
 }
 
+func TestRedirectTarget(t *testing.T) {
+	host, path, ok := redirectTarget("superlogical.com", "https://www.superlogical.com/page")
+	require.True(t, ok)
+	require.Equal(t, "www.superlogical.com", host)
+	require.Equal(t, "/page", path)
+
+	host, path, ok = redirectTarget("www.superlogical.com", "https://superlogical.com/")
+	require.True(t, ok)
+	require.Equal(t, "superlogical.com", host)
+	require.Equal(t, "/", path)
+
+	host, _, ok = redirectTarget("a.example", "/relative/path")
+	require.True(t, ok)
+	require.Equal(t, "a.example", host)
+
+	_, _, ok = redirectTarget("a.example", "https://evil.example/steal")
+	require.False(t, ok, "cross-domain redirects are not followed")
+
+	_, _, ok = redirectTarget("a.example", "http://a.example/downgrade")
+	require.False(t, ok, "plaintext redirects are not followed")
+
+	_, _, ok = redirectTarget("a.example", "")
+	require.False(t, ok)
+}
+
 func TestProbeBackoffEscalatesAndResets(t *testing.T) {
 	state := &StateFile{Domains: make(map[string]*DomainState)}
 	policy := DefaultPolicyConfig()
