@@ -38,9 +38,8 @@ nucbox терминирует PPPoE и NAT-ит сегмент 192.168.2.0/24 д
   логин template'ом рендерится в опцию `user`, пара логин+пароль — в
   `/etc/ppp/{pap,chap}-secrets` (формат chap-secrets); при смене pppd
   перезапускается сам
-- NAT (`gateway.nix`): masquerade 192.168.2.0/24 → ppp0; MSS clamp на форварде
-  (PPPoE MTU 1492). Прямой выход клиентской сети в ppp0 закрыт guard-правилом
-  split-vpn — при упавшем туннеле трафик блэкхолится, а не утекает напрямую
+- NAT (`gateway.nix`): masquerade 192.168.2.0/24 → ppp0 — сеть за боксом живёт
+  даже при упавшем split-vpn; MSS clamp на форварде (PPPoE MTU 1492)
 - ip_forward включён (нужен и tailscale exit node)
 - IPv6 выключен везде (`IPv6AcceptRA=false`, `noipv6` в pppd): v6-транзит
   до части CDN (Fastly) из РФ битый
@@ -63,14 +62,6 @@ task nucbox:rebuild
 - **sing-box** (tun `split-vpn` + `auto_route`): SNI-sniffing, DNS-хайджек;
   antizapret rule-set + openai-домены → `via-vpn`; остальное → direct;
   github всегда direct (иначе чинилка VPN зависит от VPN)
-- **fail-closed при простое** (`split-vpn-guard.service`): постоянное
-  policy-правило `pref 10000 not iif lo blackhole` — ниже правил auto_route
-  sing-box (8000-9010) и выше main (32766). Пока sing-box жив, клиентский
-  форвард уводится в tun его правилом 9003 и до блэкхола не доходит; в момент
-  рестарта или падения правила sing-box исчезают и трафик блэкхолится вместо
-  утечки в ppp0. Локальный трафик бокса (iif lo) и помеченные сокеты sing-box
-  (fwmark 0x80000, правила 5210) не задеты. Хэтч на время отладки:
-  `sudo ip rule del pref 10000`
 - TCP/UDP домашней сети по умолчанию попадает в TUN через policy routing.
   Пакеты от Keenetic на игровые порты UDP 22222, 9000–9099 и
   15000–15099 обрабатываются до sniffing. Частные адреса идут напрямую,
