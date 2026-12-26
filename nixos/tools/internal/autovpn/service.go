@@ -247,6 +247,19 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 	}
 }
 
+// purgeExcluded drops state entries for domains the exclusion lists removed
+// from probing: they can no longer produce evidence, so without the purge
+// they would sit in the state forever. Caller holds s.mu.
+func (s *Service) purgeExcluded() []string {
+	var purged []string
+	for name := range s.state.Domains {
+		if s.excluded(name) && s.state.Forget(name) {
+			purged = append(purged, name)
+		}
+	}
+	return purged
+}
+
 func (s *Service) recordProbe(route Route, result ProbeResult, started time.Time) {
 	s.metrics.Probes.WithLabelValues(string(route), string(result.Outcome)).Inc()
 	s.metrics.ProbeSeconds.WithLabelValues(string(route)).Observe(time.Since(started).Seconds())
@@ -293,11 +306,15 @@ func (s *Service) expiryLoop(ctx context.Context) error {
 		}
 		s.mu.Lock()
 		changed := s.state.Expire(time.Now())
+		purged := s.purgeExcluded()
 		err := s.state.Save(s.cfg.StatePath)
 		s.metrics.DomainsTracked.Set(float64(len(s.state.Domains)))
 		s.mu.Unlock()
 		if err != nil {
 			s.log.Error("save state", "err", err)
+		}
+		if len(purged) > 0 {
+			s.log.Info("purged excluded domains", "count", len(purged))
 		}
 		if len(changed) > 0 && !s.cfg.Observe {
 			if err := s.syncRules(); err != nil {

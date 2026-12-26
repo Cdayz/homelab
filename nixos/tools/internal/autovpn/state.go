@@ -121,8 +121,10 @@ func (s *StateFile) ActiveRules(now time.Time) []string {
 	return names
 }
 
-// Expire drops rules whose validity ended and forgets domains with no
-// evidence left; it returns the domains whose rule set membership changed.
+// Expire drops rules whose validity ended and forgets ruleless domains not
+// probed for a week; evidence alone never keeps a domain alive, since every
+// probe caps into the state and a no-evidence domain would otherwise sit in
+// it forever. It returns the domains whose rule set membership changed.
 func (s *StateFile) Expire(now time.Time) []string {
 	var changed []string
 	for name, domain := range s.Domains {
@@ -132,7 +134,7 @@ func (s *StateFile) Expire(now time.Time) []string {
 			domain.CleanDirect = nil
 			changed = append(changed, name)
 		}
-		if domain.RuleExpires.IsZero() && len(domain.Evidence) == 0 && domain.LastProbe.Before(now.Add(-7*24*time.Hour)) {
+		if domain.RuleExpires.IsZero() && !domain.LastProbe.IsZero() && domain.LastProbe.Before(now.Add(-7*24*time.Hour)) {
 			delete(s.Domains, name)
 		}
 	}

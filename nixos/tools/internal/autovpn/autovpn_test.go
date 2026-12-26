@@ -347,6 +347,40 @@ func TestStateExpire(t *testing.T) {
 	require.Empty(t, state.ActiveRules(t0.Add(32*time.Minute)))
 }
 
+func TestExpireForgetsDomainsNotProbedForWeek(t *testing.T) {
+	t0 := time.Now()
+	state := &StateFile{Domains: map[string]*DomainState{
+		"stale.example": {Name: "stale.example", LastProbe: t0.Add(-8 * 24 * time.Hour),
+			Evidence: []Evidence{{At: t0.Add(-8 * 24 * time.Hour), IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}}},
+		"fresh.example":    {Name: "fresh.example", LastProbe: t0.Add(-time.Hour)},
+		"ruled.example":    {Name: "ruled.example", LastProbe: t0.Add(-8 * 24 * time.Hour), RuleExpires: t0.Add(time.Hour), Tier: 1},
+		"unprobed.example": {Name: "unprobed.example"},
+	}}
+
+	state.Expire(t0)
+	require.NotContains(t, state.Domains, "stale.example", "stale domain is forgotten even with evidence")
+	require.Contains(t, state.Domains, "fresh.example", "recently probed domain stays")
+	require.Contains(t, state.Domains, "ruled.example", "domain with an active rule stays")
+	require.Contains(t, state.Domains, "unprobed.example", "never-probed domain is not forgotten")
+}
+
+func TestPurgeExcludedDropsUnprobeableDomains(t *testing.T) {
+	service := &Service{
+		cfg: Config{ManualDirect: []string{"ru", "icloud.com"}},
+		state: &StateFile{Domains: map[string]*DomainState{
+			"wildberries.ru":     {Name: "wildberries.ru"},
+			"gateway.icloud.com": {Name: "gateway.icloud.com"},
+			"api.z.ai":           {Name: "api.z.ai"},
+		}},
+	}
+
+	purged := service.purgeExcluded()
+	require.ElementsMatch(t, []string{"wildberries.ru", "gateway.icloud.com"}, purged)
+	require.NotContains(t, service.state.Domains, "wildberries.ru")
+	require.NotContains(t, service.state.Domains, "gateway.icloud.com")
+	require.Contains(t, service.state.Domains, "api.z.ai", "probeable domain stays")
+}
+
 func TestExcludedCoversSuffixesAndWholeTLD(t *testing.T) {
 	service := &Service{cfg: Config{ManualDirect: []string{"ru", "github.com"}}}
 
