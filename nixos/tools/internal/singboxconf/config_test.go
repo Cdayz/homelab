@@ -23,7 +23,7 @@ func testDomains() singboxconf.Domains {
 }
 
 func TestBuildVlessOutboundFull(t *testing.T) {
-	config, err := singboxconf.Build(testDomains(), grpcURI)
+	config, err := singboxconf.Build(testDomains(), grpcURI, "api-secret")
 	require.NoError(t, err, "build config")
 
 	var parsed struct {
@@ -83,7 +83,7 @@ func TestBuildVlessOutboundFull(t *testing.T) {
 }
 
 func TestBuildVlessOutboundDefaults(t *testing.T) {
-	config, err := singboxconf.Build(testDomains(), "vless://uuid@example.com?pbk=SomeKey")
+	config, err := singboxconf.Build(testDomains(), "vless://uuid@example.com?pbk=SomeKey", "api-secret")
 	require.NoError(t, err, "build minimal config")
 
 	var parsed map[string]any
@@ -102,14 +102,14 @@ func TestBuildVlessOutboundDefaults(t *testing.T) {
 }
 
 func TestBuildRejectsIncompleteURI(t *testing.T) {
-	_, err := singboxconf.Build(testDomains(), "vless://uuid-only@example.com")
+	_, err := singboxconf.Build(testDomains(), "vless://uuid-only@example.com", "")
 	require.Error(t, err, "missing pbk")
-	_, err = singboxconf.Build(testDomains(), "not-a-uri")
+	_, err = singboxconf.Build(testDomains(), "not-a-uri", "")
 	require.Error(t, err, "missing uuid and pbk")
 }
 
 func TestBuildRoutesDomains(t *testing.T) {
-	config, err := singboxconf.Build(testDomains(), grpcURI)
+	config, err := singboxconf.Build(testDomains(), grpcURI, "api-secret")
 	require.NoError(t, err, "build config")
 
 	var parsed struct {
@@ -143,16 +143,18 @@ func TestBuildRoutesDomains(t *testing.T) {
 
 	require.GreaterOrEqual(t, len(parsed.Route.Rules), 10)
 	require.Equal(t, "dns-transport", parsed.DNS.Servers[0].Detour)
-	require.True(t, parsed.Route.Rules[3].Private)
-	require.Equal(t, "direct", parsed.Route.Rules[3].Outbound)
-	require.Equal(t, "sniff", parsed.Route.Rules[5].Action)
-	fortnite := parsed.Route.Rules[4]
+	require.Equal(t, "direct", parsed.Route.Rules[3].Outbound, "probe-direct pinned first")
+	require.Equal(t, "via-vpn", parsed.Route.Rules[4].Outbound, "probe-vpn pinned before sniffing")
+	require.True(t, parsed.Route.Rules[5].Private)
+	require.Equal(t, "direct", parsed.Route.Rules[5].Outbound)
+	require.Equal(t, "sniff", parsed.Route.Rules[7].Action)
+	fortnite := parsed.Route.Rules[6]
 	require.Equal(t, "game-vpn", fortnite.Outbound)
 	require.Equal(t, "udp", fortnite.Network, "fortnite rule is udp")
 	require.Equal(t, []int{22222}, fortnite.Port)
 	require.Equal(t, []string{"9000:9099", "15000:15099"}, fortnite.PortRange)
 
-	tcpRule := parsed.Route.Rules[9]
+	tcpRule := parsed.Route.Rules[11]
 	require.Equal(t, []string{"epicgames.com"}, tcpRule.DomainSuffix, "vpn-tcp domains routed")
 	require.Equal(t, "via-vpn", tcpRule.Outbound)
 
@@ -167,7 +169,7 @@ func TestDNSUsesOnlyDomainList(t *testing.T) {
 		if legacy {
 			build = singboxconf.BuildLegacy
 		}
-		data, err := build(testDomains(), grpcURI)
+		data, err := build(testDomains(), grpcURI, "api-secret")
 		require.NoError(t, err)
 		var cfg struct {
 			DNS struct {
@@ -204,17 +206,64 @@ func TestDNSUsesOnlyDomainList(t *testing.T) {
 		}
 		const base = "/var/lib/split-vpn/"
 		if legacy {
-			require.Equal(t, []string{base + "antizapret.srs"}, dns)
-			require.Equal(t, dns, route)
+			require.Equal(t, []string{base + "antizapret.srs", base + "autovpn-dns.json"}, dns)
+			require.Equal(t, []string{base + "antizapret.srs", base + "autovpn-route.json", base + "autovpn-route.json"}, route)
 		} else {
-			require.Equal(t, []string{base + "domains.srs"}, dns)
-			require.Equal(t, []string{base + "domains.srs", base + "subnets.srs"}, route)
+			require.Equal(t, []string{base + "domains.srs", base + "autovpn-dns.json"}, dns)
+			require.Equal(t, []string{base + "domains.srs", base + "subnets.srs", base + "autovpn-route.json", base + "autovpn-route.json"}, route)
 		}
 	}
 }
 
+func TestProbeInboundsPinnedBeforeSniff(t *testing.T) {
+	data, err := singboxconf.Build(testDomains(), grpcURI, "api-secret")
+	require.NoError(t, err)
+	var cfg struct {
+		Inbounds []struct {
+			Tag    string `json:"tag"`
+			Type   string `json:"type"`
+			Listen string `json:"listen"`
+			Port   int    `json:"listen_port"`
+		} `json:"inbounds"`
+		Experimental struct {
+			ClashAPI struct {
+				ExternalController string `json:"external_controller"`
+				Secret             string `json:"secret"`
+			} `json:"clash_api"`
+		} `json:"experimental"`
+		Route struct {
+			Rules []struct {
+				Inbound  []string `json:"inbound"`
+				Outbound string   `json:"outbound"`
+				Network  string   `json:"network"`
+				Port     []int    `json:"port"`
+				RuleSet  string   `json:"rule_set"`
+			} `json:"rules"`
+		} `json:"route"`
+	}
+	require.NoError(t, json.Unmarshal(data, &cfg))
+
+	pinned := map[string]string{}
+	inbounds := map[string]string{}
+	for _, rule := range cfg.Route.Rules {
+		if len(rule.Inbound) == 1 && (rule.Inbound[0] == "probe-direct" || rule.Inbound[0] == "probe-vpn") {
+			pinned[rule.Inbound[0]] = rule.Outbound
+		}
+	}
+	for _, in := range cfg.Inbounds {
+		if in.Tag == "probe-direct" || in.Tag == "probe-vpn" {
+			inbounds[in.Tag] = in.Type
+			require.Equal(t, "127.0.0.1", in.Listen)
+		}
+	}
+	require.Equal(t, map[string]string{"probe-direct": "direct", "probe-vpn": "via-vpn"}, pinned)
+	require.Equal(t, map[string]string{"probe-direct": "mixed", "probe-vpn": "mixed"}, inbounds)
+	require.Equal(t, "127.0.0.1:9120", cfg.Experimental.ClashAPI.ExternalController)
+	require.Equal(t, "api-secret", cfg.Experimental.ClashAPI.Secret)
+}
+
 func TestLocalMonitoringProbes(t *testing.T) {
-	data, err := singboxconf.Build(testDomains(), grpcURI)
+	data, err := singboxconf.Build(testDomains(), grpcURI, "api-secret")
 	require.NoError(t, err)
 	var cfg struct {
 		Inbounds []struct {

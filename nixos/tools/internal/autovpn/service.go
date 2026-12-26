@@ -82,6 +82,9 @@ func isNotExist(err error) bool {
 }
 
 func (s *Service) Run(ctx context.Context) error {
+	if s.cfg.Observe {
+		s.metrics.Observe.Set(1)
+	}
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error { return s.pollLoop(ctx) })
 	for range s.cfg.MaxConcurrentProbes {
@@ -106,7 +109,7 @@ func (s *Service) pollLoop(ctx context.Context) error {
 		snap, err := s.client.Fetch(ctx)
 		if err != nil {
 			s.log.Warn("clash_api fetch failed", "err", err)
-			s.metrics.SnapshotStale.Inc()
+			s.metrics.FetchFailures.Inc()
 			continue
 		}
 		now := time.Now()

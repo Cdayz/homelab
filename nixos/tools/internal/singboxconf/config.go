@@ -111,8 +111,14 @@ type cacheFile struct {
 	Path    string `json:"path"`
 }
 
+type clashAPI struct {
+	ExternalController string `json:"external_controller"`
+	Secret             string `json:"secret,omitempty"`
+}
+
 type experimental struct {
 	CacheFile cacheFile `json:"cache_file"`
+	ClashAPI  *clashAPI `json:"clash_api,omitempty"`
 }
 
 type logSection struct {
@@ -162,16 +168,16 @@ type config struct {
 func boolPtr(v bool) *bool { return &v }
 
 // Build keeps IP prefixes out of DNS response filtering.
-func Build(domains Domains, vlessURI string) ([]byte, error) {
-	return build(domains, vlessURI, false)
+func Build(domains Domains, vlessURI, clashAPISecret string) ([]byte, error) {
+	return build(domains, vlessURI, clashAPISecret, false)
 }
 
 // BuildLegacy keeps the old gateway usable if the first list refresh fails.
-func BuildLegacy(domains Domains, vlessURI string) ([]byte, error) {
-	return build(domains, vlessURI, true)
+func BuildLegacy(domains Domains, vlessURI, clashAPISecret string) ([]byte, error) {
+	return build(domains, vlessURI, clashAPISecret, true)
 }
 
-func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
+func build(domains Domains, vlessURI, clashAPISecret string, legacy bool) ([]byte, error) {
 	outbound, err := buildVlessOutbound(vlessURI)
 	if err != nil {
 		return nil, err
@@ -209,6 +215,8 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 			{Type: "direct", Tag: "stun-vless", Listen: "127.0.0.1", ListenPort: 13478, Network: "udp", OverrideAddress: "stun.cloudflare.com", OverridePort: 3478},
 			{Type: "direct", Tag: "stun-game", Listen: "127.0.0.1", ListenPort: 13479, Network: "udp", OverrideAddress: "stun.cloudflare.com", OverridePort: 3478},
 			{Type: "direct", Tag: "dns-vpn", Listen: "127.0.0.1", ListenPort: 15355, Network: "udp"},
+			{Type: "mixed", Tag: "probe-direct", Listen: "127.0.0.1", ListenPort: 2081},
+			{Type: "mixed", Tag: "probe-vpn", Listen: "127.0.0.1", ListenPort: 2082},
 		},
 		Outbounds: []any{
 			directOutbound{Type: "direct", Tag: "direct"},
@@ -216,6 +224,12 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 		},
 	}
 	cfg.Experimental.CacheFile = cacheFile{Enabled: true, Path: "/var/lib/split-vpn/cache.db"}
+	if clashAPISecret != "" {
+		cfg.Experimental.ClashAPI = &clashAPI{
+			ExternalController: "127.0.0.1:9120",
+			Secret:             clashAPISecret,
+		}
+	}
 
 	// Skip sniffing for match ports, keeping private destinations local.
 	match := routeRule{SourceIPCIDR: []string{"192.168.2.2/32"}, Network: "udp", Port: []uint16{22222}, PortRange: []string{"9000:9099", "15000:15099"}, Outbound: "game-vpn"}
@@ -226,6 +240,8 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 		{Inbound: []string{"stun-vless"}, Outbound: "via-vpn"},
 		{Inbound: []string{"dns-cold", "dns-warm", "dns-vpn"}, Action: "hijack-dns"},
 		{Inbound: []string{"stun-game"}, Outbound: "game-vpn"},
+		{Inbound: []string{"probe-direct"}, Outbound: "direct"},
+		{Inbound: []string{"probe-vpn"}, Outbound: "via-vpn"},
 		localMatch, match,
 		{Action: "sniff"},
 		{Action: "hijack-dns", Protocol: "dns"},
@@ -234,14 +250,22 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 		{Network: "tcp", DomainSuffix: domains.VPNTCP, Outbound: "via-vpn"},
 		{RuleSet: "antizapret", Outbound: "via-vpn"},
 	}
-	sets := []localRuleSet{{Type: "local", Tag: "antizapret", Format: "binary", Path: "/var/lib/split-vpn/domains.srs"}}
+	sets := []localRuleSet{
+		{Type: "local", Tag: "antizapret", Format: "binary", Path: "/var/lib/split-vpn/domains.srs"},
+		{Type: "local", Tag: "autovpn-route", Format: "source", Path: "/var/lib/split-vpn/autovpn-route.json"},
+		{Type: "local", Tag: "autovpn-dns", Format: "source", Path: "/var/lib/split-vpn/autovpn-dns.json"},
+	}
 	if legacy {
 		sets[0].Path = "/var/lib/split-vpn/antizapret.srs"
 	} else {
 		sets = append(sets, localRuleSet{Type: "local", Tag: "antizapret-ip", Format: "binary", Path: "/var/lib/split-vpn/subnets.srs"})
 		rules = append(rules, routeRule{RuleSet: "antizapret-ip", Outbound: "via-vpn"})
 	}
-	rules = append(rules, routeRule{DomainSuffix: domains.VPN, Outbound: "via-vpn"})
+	rules = append(rules,
+		routeRule{RuleSet: "autovpn-route", Network: "tcp", Port: []uint16{443}, Outbound: "via-vpn"},
+		routeRule{RuleSet: "autovpn-route", Network: "udp", Port: []uint16{443}, Outbound: "via-vpn"},
+		routeRule{DomainSuffix: domains.VPN, Outbound: "via-vpn"},
+	)
 
 	cfg.DNS = dnsSection{
 		// Ограничиваем выдачу устаревших адресов при фоновом обновлении.
@@ -258,6 +282,7 @@ func build(domains Domains, vlessURI string, legacy bool) ([]byte, error) {
 			{DomainSuffix: resolveDirect, Server: "direct-dns"},
 			{DomainSuffix: domains.Direct, Server: "direct-dns"},
 			{RuleSet: "antizapret", Server: "vpn-dns"},
+			{RuleSet: "autovpn-dns", Server: "vpn-dns"},
 			{DomainSuffix: domains.VPN, Server: "vpn-dns"},
 		},
 		Final: "direct-dns",

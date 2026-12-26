@@ -2,6 +2,7 @@
 
 let
   vlessUri = config.sops.secrets."vpn/vless-uri".path;
+  clashApiSecret = config.sops.secrets."vpn/clash-api-secret".path;
 
   # какие домены куда: domains.json
   domainsFile = ./domains.json;
@@ -28,8 +29,21 @@ let
   };
 in
 {
+  imports = [ ./autovpn.nix ];
+
+  services.split-autovpn = {
+    enable = true;
+    observe = true;
+  };
+
   sops.secrets."vpn/vless-uri" = {
     restartUnits = [ "split-vpn.service" ];
+  };
+  sops.secrets."vpn/clash-api-secret" = {
+    restartUnits = [
+      "split-vpn.service"
+      "split-autovpn.service"
+    ];
   };
 
   # Direct UDP sockets on ppp0 overflowed at the old 208 KiB receive limit.
@@ -113,7 +127,7 @@ in
       TimeoutStartSec = "15min";
       ExecStartPre = [
         "${tools}/bin/ruleset --bootstrap /var/lib/split-vpn ${sing-box}/bin/sing-box"
-        "${tools}/bin/make-singbox /run/split-vpn/config.json ${domainsFile} ${vlessUri}"
+        "${tools}/bin/make-singbox /run/split-vpn/config.json ${domainsFile} ${vlessUri} ${clashApiSecret} /var/lib/split-vpn"
         "${sing-box}/bin/sing-box check -c /run/split-vpn/config.json"
       ];
       ExecStart = "${sing-box}/bin/sing-box run -c /run/split-vpn/config.json";

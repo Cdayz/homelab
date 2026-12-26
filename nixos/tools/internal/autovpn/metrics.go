@@ -8,11 +8,12 @@ import (
 type Metrics struct {
 	RulesActive   prometheus.Gauge
 	RulesPaused   prometheus.Gauge
+	Observe       prometheus.Gauge
 	Candidates    *prometheus.CounterVec
 	Probes        *prometheus.CounterVec
 	ProbeSeconds  *prometheus.HistogramVec
 	QueueLength   prometheus.Gauge
-	SnapshotStale prometheus.Gauge
+	FetchFailures prometheus.Counter
 }
 
 func NewMetrics() *Metrics {
@@ -22,6 +23,9 @@ func NewMetrics() *Metrics {
 		}),
 		RulesPaused: promauto.NewGauge(prometheus.GaugeOpts{
 			Name: "split_autovpn_paused", Help: "1 when automatic rule changes are paused",
+		}),
+		Observe: promauto.NewGauge(prometheus.GaugeOpts{
+			Name: "split_autovpn_observe", Help: "1 when running in observe mode, rules are never written",
 		}),
 		Candidates: promauto.NewCounterVec(prometheus.CounterOpts{
 			Name: "split_autovpn_candidates_total", Help: "stall candidates detected, by reason",
@@ -36,8 +40,8 @@ func NewMetrics() *Metrics {
 		QueueLength: promauto.NewGauge(prometheus.GaugeOpts{
 			Name: "split_autovpn_probe_queue", Help: "probe queue length",
 		}),
-		SnapshotStale: promauto.NewGauge(prometheus.GaugeOpts{
-			Name: "split_autovpn_snapshot_age_seconds", Help: "age of last successful clash_api snapshot",
+		FetchFailures: promauto.NewCounter(prometheus.CounterOpts{
+			Name: "split_autovpn_fetch_failures_total", Help: "clash_api snapshot fetch failures since start",
 		}),
 	}
 }

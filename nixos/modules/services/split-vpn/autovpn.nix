@@ -35,8 +35,6 @@ in
 
       serviceConfig = {
         Type = "simple";
-        User = "split-autovpn";
-        Group = "split-autovpn";
         StateDirectory = "split-autovpn";
         RuntimeDirectory = "split-autovpn";
         ExecStart = ''
@@ -72,11 +70,5 @@ in
         PrivateTmp = true;
       };
     };
-
-    users.users.split-autovpn = {
-      isSystemUser = true;
-      group = "split-autovpn";
-    };
-    users.groups.split-autovpn = { };
   };
 }

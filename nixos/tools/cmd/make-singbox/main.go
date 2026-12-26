@@ -1,4 +1,4 @@
-// make-singbox <out> <domains.json> <vless-uri> — рендер конфига sing-box.
+// make-singbox <out> <domains.json> <vless-uri> <clash-api-secret> <state-dir> — рендер конфига sing-box.
 package main
 
 import (
@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 
+	"homelab/nixos-tools/internal/autovpn"
 	"homelab/nixos-tools/internal/ruleset"
 	"homelab/nixos-tools/internal/singboxconf"
 )
@@ -13,8 +14,8 @@ import (
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 
-	if len(os.Args) != 4 {
-		slog.Error("usage: make-singbox <out> <domains.json> <vless-uri>")
+	if len(os.Args) != 6 {
+		slog.Error("usage: make-singbox <out> <domains.json> <vless-uri> <clash-api-secret> <state-dir>")
 		os.Exit(1)
 	}
 
@@ -35,12 +36,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	secret, err := os.ReadFile(os.Args[4])
+	if err != nil {
+		slog.Error("read clash api secret", "err", err)
+		os.Exit(1)
+	}
+	stateDir := os.Args[5]
+
+	if err := autovpn.SeedRuleSets(stateDir); err != nil {
+		slog.Error("seed autovpn rule-sets", "err", err)
+		os.Exit(1)
+	}
+
 	build := singboxconf.Build
-	if !ruleset.HasSplit("/var/lib/split-vpn") {
+	if !ruleset.HasSplit(stateDir) {
 		slog.Warn("split lists unavailable, using legacy combined ruleset")
 		build = singboxconf.BuildLegacy
 	}
-	config, err := build(domains, string(uri))
+	config, err := build(domains, string(uri), string(secret))
 	if err != nil {
 		slog.Error("build config", "err", err)
 		os.Exit(1)
