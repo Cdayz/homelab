@@ -113,6 +113,41 @@ in
     wantedBy = [ "timers.target" ];
   };
 
+  # Fail-closed policy routing for tunnel downtime: forwarded LAN traffic that
+  # no sing-box rule claimed is blackholed instead of leaking out ppp0 during
+  # restarts, crashes and failed config checks. DNS is the carve-out: dport 53
+  # falls through to main and leaves via ppp0 NAT (see the DNAT in
+  # gateway.nix), so resolution survives the outage.
+  # Two hard lessons from the first attempt (reverted in fba6a86):
+  # - scope the rules positively with iif eno1. `not iif lo` also matched the
+  #   unset-iif fib lookups the kernel runs to validate route nexthops, which
+  #   broke sing-box tun setup with "add route: no route to host" for as long
+  #   as the rule existed;
+  # - clean the rules up on unit stop. A deleted unit leaves its kernel rules
+  #   behind, so reverting the commit did not undo the blackhole and only a
+  #   reboot cleared it. Rollback is now `systemctl stop split-vpn-guard`.
+  systemd.services.split-vpn-guard = {
+    description = "Blackhole forwarded traffic that bypasses the split-vpn tun";
+    after = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    path = [ pkgs.iproute2 pkgs.gnugrep ];
+    serviceConfig = commonHardening // {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+      ExecStopPost = [
+        "${pkgs.iproute2}/bin/ip rule del pref 9998"
+        "${pkgs.iproute2}/bin/ip rule del pref 9999"
+        "${pkgs.iproute2}/bin/ip rule del pref 10000"
+      ];
+    };
+    script = ''
+      ip rule show | grep -q "9998:" || ip rule add pref 9998 iif eno1 ipproto tcp dport 53 lookup main
+      ip rule show | grep -q "9999:" || ip rule add pref 9999 iif eno1 ipproto udp dport 53 lookup main
+      ip rule show | grep -q "10000:" || ip rule add pref 10000 iif eno1 blackhole
+    '';
+  };
+
   systemd.services.split-vpn = {
     description = "Split VPN egress: openai + antizapret via vless, rest direct";
     after = [ "network-online.target" ];

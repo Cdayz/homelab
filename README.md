@@ -38,8 +38,9 @@ nucbox терминирует PPPoE и NAT-ит сегмент 192.168.2.0/24 д
   логин template'ом рендерится в опцию `user`, пара логин+пароль — в
   `/etc/ppp/{pap,chap}-secrets` (формат chap-secrets); при смене pppd
   перезапускается сам
-- NAT (`gateway.nix`): masquerade 192.168.2.0/24 → ppp0 — сеть за боксом живёт
-  даже при упавшем split-vpn; MSS clamp на форварде (PPPoE MTU 1492)
+- NAT (`gateway.nix`): masquerade 192.168.2.0/24 → ppp0; клиентский DNS
+  DNAT-ится на 77.88.8.8 (второй уровень доверия — см. split-vpn-guard);
+  MSS clamp на форварде (PPPoE MTU 1492)
 - ip_forward включён (нужен и tailscale exit node)
 - IPv6 выключен везде (`IPv6AcceptRA=false`, `noipv6` в pppd): v6-транзит
   до части CDN (Fastly) из РФ битый
@@ -62,6 +63,16 @@ task nucbox:rebuild
 - **sing-box** (tun `split-vpn` + `auto_route`): SNI-sniffing, DNS-хайджек;
   antizapret rule-set + openai-домены → `via-vpn`; остальное → direct;
   github всегда direct (иначе чинилка VPN зависит от VPN)
+- **fail-closed при простое** (`split-vpn-guard.service`): policy-правила ниже
+  auto_route sing-box (8000-9010) и выше main (32766) — форвард, который не
+  забрал sing-box, блэкхолится вместо утечки в ppp0. Политика DNS трёхуровневая:
+  жив sing-box → vpn-dns (DoH через VLESS); туннель лежит → dport 53 уходит
+  напрямую через DNAT на 77.88.8.8; лежит и он — пизда. Уроки первой версии
+  (реверт fba6a86): правила матчатся позитивно через `iif eno1` — `not iif lo`
+  ловил unset-iif fib lookup'ы при валидации nexthop и валил старт sing-box
+  (`add route: no route to host`); правила снимаются в ExecStopPost юнита —
+  раньше удалённый юнит оставлял правило в ядре, и только ребут его смывал.
+  Откат: `systemctl stop split-vpn-guard`
 - TCP/UDP домашней сети по умолчанию попадает в TUN через policy routing.
   Пакеты от Keenetic на игровые порты UDP 22222, 9000–9099 и
   15000–15099 обрабатываются до sniffing. Частные адреса идут напрямую,
