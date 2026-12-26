@@ -1,0 +1,5 @@
+{ ... }:
+
+{
+  services.rex.enable = true;
+}

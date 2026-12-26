@@ -15,6 +15,10 @@
       url = "github:nix-community/disko/latest";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    rex = {
+      url = "https://pkgs.superlogical.com/rex/nix/stable.tar.gz";
+    };
   };
 
   outputs =
@@ -23,6 +27,7 @@
       nixpkgs,
       sops-nix,
       disko,
+      rex,
       ...
     }:
     {
@@ -37,6 +42,7 @@
         modules = [
           sops-nix.nixosModules.sops
           disko.nixosModules.disko
+          rex.nixosModules.default
           ./hosts/nucbox/configuration.nix
         ];
       };
