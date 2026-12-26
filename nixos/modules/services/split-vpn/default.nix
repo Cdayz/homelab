@@ -126,15 +126,6 @@ in
   # - clean the rules up on unit stop. A deleted unit leaves its kernel rules
   #   behind, so reverting the commit did not undo the blackhole and only a
   #   reboot cleared it. Rollback is now `systemctl stop split-vpn-guard`.
-  # Riot Direct ranges bypass the tun at policy routing (2026-12-26): Valorant
-  # UDP loses packets on the gvisor hop — during that evening the PC lost
-  # probes only on flows crossing the tun (wan-cf, ntp-eu) while LAN and
-  # ppp0-direct probes stayed clean, and sing-box dials intermittently failed
-  # with "no route to host". These rules send the game straight out ppp0 via
-  # main, the same path the WAN probes use. AWS Global Accelerator endpoints
-  # (login, ping) stay in the tun: their ranges are AWS-shared and cannot be
-  # bypassed by destination safely.
-  # Prefs sit between the DNS carve-out (8000-8005) and the tun rules (9001+).
   systemd.services.split-vpn-guard = {
     description = "Blackhole forwarded traffic that bypasses the split-vpn tun";
     after = [ "network-online.target" ];
@@ -145,22 +136,12 @@ in
       RemainAfterExit = true;
       CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
       ExecStopPost = [
-        "${pkgs.iproute2}/bin/ip rule del pref 8100"
-        "${pkgs.iproute2}/bin/ip rule del pref 8101"
-        "${pkgs.iproute2}/bin/ip rule del pref 8102"
-        "${pkgs.iproute2}/bin/ip rule del pref 8103"
-        "${pkgs.iproute2}/bin/ip rule del pref 8104"
         "${pkgs.iproute2}/bin/ip rule del pref 9998"
         "${pkgs.iproute2}/bin/ip rule del pref 9999"
         "${pkgs.iproute2}/bin/ip rule del pref 10000"
       ];
     };
     script = ''
-      ip rule show | grep -q "8100:" || ip rule add pref 8100 iif eno1 to 185.40.64.0/22 lookup main
-      ip rule show | grep -q "8101:" || ip rule add pref 8101 iif eno1 to 162.249.72.0/24 lookup main
-      ip rule show | grep -q "8102:" || ip rule add pref 8102 iif eno1 to 162.249.75.0/24 lookup main
-      ip rule show | grep -q "8103:" || ip rule add pref 8103 iif eno1 to 43.229.65.0/24 lookup main
-      ip rule show | grep -q "8104:" || ip rule add pref 8104 iif eno1 to 151.106.248.0/24 lookup main
       ip rule show | grep -q "9998:" || ip rule add pref 9998 iif eno1 ipproto tcp dport 53 lookup main
       ip rule show | grep -q "9999:" || ip rule add pref 9999 iif eno1 ipproto udp dport 53 lookup main
       ip rule show | grep -q "10000:" || ip rule add pref 10000 iif eno1 blackhole
