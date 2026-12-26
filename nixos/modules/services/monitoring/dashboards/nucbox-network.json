@@ -350,6 +350,66 @@
       "datasource": { "type": "loki", "uid": "loki" },
       "gridPos": { "h": 9, "w": 12, "x": 12, "y": 56 },
       "targets": [{ "expr": "{unit=~\"pppd-isp.service|tailscaled.service\"}", "refId": "A" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "sing-box · UDP flows by outbound",
+      "description": "Активные UDP-потоки из clash API. direct-riot — потоки к Riot Direct (Валорант), game-vpn — фортнайт. Пропадание и пересоздание потока = смерть маппинга, а не потеря пакетов в сети.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 74 },
+      "targets": [{ "expr": "singbox_udp_flows", "legendFormat": "{{outbound}}", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "sing-box · UDP flow bytes/s",
+      "description": "Сумма per-flow счётчиков активных потоков. Встал счётчик при живом потоке = путь замер, сетевой канал ни при чём.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 74 },
+      "targets": [
+        { "expr": "rate(singbox_udp_flow_bytes{direction=\"upload\"}[2m])", "legendFormat": "up {{outbound}}", "refId": "A" },
+        { "expr": "rate(singbox_udp_flow_bytes{direction=\"download\"}[2m])", "legendFormat": "down {{outbound}}", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "Bps", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "sing-box · goroutines",
+      "description": "Из debug HTTP sing-box (/debug/memory). Резкий рост = всплеск работы или утечка горутин.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 74 },
+      "targets": [{ "expr": "singbox_goroutines", "legendFormat": "goroutines", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "sing-box · process CPU",
+      "description": "CPU процесса sing-box из process-exporter. 100% = одно ядро.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 82 },
+      "targets": [{ "expr": "rate(namedprocess_namegroup_cpu_seconds_total{groupname=\"sing-box\"}[2m])", "legendFormat": "cpu", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "sing-box · RSS",
+      "description": "Резидентная память процесса sing-box. Медленный вечный рост при ровном трафике = утечка.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 82 },
+      "targets": [{ "expr": "namedprocess_namegroup_memory_bytes{groupname=\"sing-box\",memtype=\"resident\"}", "legendFormat": "rss", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "sing-box · fds / threads",
+      "description": "Открытые файловые дескрипторы и треды процесса.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 82 },
+      "targets": [
+        { "expr": "namedprocess_namegroup_open_fds{groupname=\"sing-box\"}", "legendFormat": "fds", "refId": "A" },
+        { "expr": "namedprocess_namegroup_threads{groupname=\"sing-box\"}", "legendFormat": "threads", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] }
     }
   ],
   "refresh": "30s",

@@ -116,9 +116,19 @@ type clashAPI struct {
 	Secret             string `json:"secret,omitempty"`
 }
 
+// Debug HTTP server has no authentication, hence the loopback bind only.
+// /debug/memory serves goroutines and memory stats, /debug/pprof serves
+// profiles; both feed the split-metrics exporter.
+const DebugListen = "127.0.0.1:9121"
+
+type debugOptions struct {
+	Listen string `json:"listen,omitempty"`
+}
+
 type experimental struct {
-	CacheFile cacheFile `json:"cache_file"`
-	ClashAPI  *clashAPI `json:"clash_api,omitempty"`
+	CacheFile cacheFile     `json:"cache_file"`
+	ClashAPI  *clashAPI     `json:"clash_api,omitempty"`
+	Debug     *debugOptions `json:"debug,omitempty"`
 }
 
 type logSection struct {
@@ -224,6 +234,7 @@ func build(domains Domains, vlessURI, clashAPISecret string, legacy bool) ([]byt
 		},
 	}
 	cfg.Experimental.CacheFile = cacheFile{Enabled: true, Path: "/var/lib/split-vpn/cache.db"}
+	cfg.Experimental.Debug = &debugOptions{Listen: DebugListen}
 	if clashAPISecret != "" {
 		cfg.Experimental.ClashAPI = &clashAPI{
 			ExternalController: "127.0.0.1:9120",
