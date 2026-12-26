@@ -151,7 +151,9 @@ task nucbox:rebuild
 5. активные имена пишутся в source rule-set'ы
    `/var/lib/split-vpn/autovpn-route.json` и `autovpn-dns.json` атомарно —
    sing-box подхватывает без рестарта. Ручные списки, game-порты и antizapret
-   приоритетнее автоматических.
+   приоритетнее автоматических. Всё из `direct`-списка `domains.json`
+   (`ru`, телеметрия Apple/Google/Yandex/Microsoft, CDN VK) форсируется
+   мимо туннеля и детектором не пробуется.
 
 По умолчанию `observe = true` — детектор и пробит работают, правила не пишутся.
 Команды (через control-сокет демона, read-only умеют из state-файла):
