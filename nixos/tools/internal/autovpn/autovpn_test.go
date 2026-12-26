@@ -279,7 +279,7 @@ func TestRedirectTarget(t *testing.T) {
 	require.Equal(t, "superlogical.com", host)
 	require.Equal(t, "/", path)
 
-	host, _, ok = redirectTarget("www.gravatar.com", "https://en.gravatar.com/")
+	_, _, ok = redirectTarget("www.gravatar.com", "https://en.gravatar.com/")
 	require.True(t, ok, "language subdomain is the same site")
 
 	host, _, ok = redirectTarget("a.example", "/relative/path")

@@ -160,7 +160,7 @@ func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path strin
 	reader := &bufferedConn{Conn: proxyConn, reader: bufio.NewReader(proxyConn)}
 
 	connectStart := time.Now()
-	err = connectTunnel(ctx, reader, ip, cfg.DialTimeout)
+	err = connectTunnel(reader, ip, cfg.DialTimeout)
 	result.Connect = time.Since(connectStart)
 	if err != nil {
 		result.Outcome = OutcomeTCPTimeout
@@ -279,7 +279,7 @@ func dialContext(ctx context.Context, addr string, timeout time.Duration) (net.C
 	return dialer.DialContext(ctx, "tcp", addr)
 }
 
-func connectTunnel(ctx context.Context, conn net.Conn, target string, timeout time.Duration) error {
+func connectTunnel(conn net.Conn, target string, timeout time.Duration) error {
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 	request := "CONNECT " + target + ":443 HTTP/1.1\r\nHost: " + target + ":443\r\n\r\n"
 	if _, err := conn.Write([]byte(request)); err != nil {

@@ -52,9 +52,8 @@ type progressPoint struct {
 }
 
 type hostClose struct {
-	host      string
-	at        time.Time
-	downBytes int64
+	host string
+	at   time.Time
 }
 
 type Detector struct {

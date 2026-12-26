@@ -120,7 +120,7 @@ func (s *Service) pollLoop(ctx context.Context) error {
 			s.metrics.Candidates.WithLabelValues(string(candidate.Reason)).Inc()
 			s.log.Info("stall candidate", "host", candidate.Host, "reason", candidate.Reason,
 				"bytes", candidate.DownloadBytes, "lifetime", candidate.Lifetime)
-			s.enqueueProbe(ctx, candidate.Host, false)
+			s.enqueueProbe(candidate.Host, false)
 		}
 	}
 }
@@ -130,7 +130,7 @@ type probeJob struct {
 	priority bool
 }
 
-func (s *Service) enqueueProbe(ctx context.Context, host string, priority bool) {
+func (s *Service) enqueueProbe(host string, priority bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state.Paused {
@@ -420,7 +420,7 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 		}
 		return ControlResponse{Ok: true, Data: domain}
 	case "check":
-		s.enqueueProbe(context.Background(), request.Name, true)
+		s.enqueueProbe(request.Name, true)
 		return ControlResponse{Ok: true}
 	case "forget":
 		s.mu.Lock()
