@@ -11,7 +11,8 @@
     "tailscale.com",
     "tailscale.io",
     "ts.net",
-    "cache.nixos.org"
+    "cache.nixos.org",
+    "superlogical.com"
   ],
   "vpn-tcp": [
     "epicgames.com",
@@ -21,6 +22,7 @@
   "resolve-direct": [
     "herdr.dev",
     "cache.nixos.org",
+    "superlogical.com",
     "epicgames.com",
     "epicgames.dev",
     "fortnite.com",
