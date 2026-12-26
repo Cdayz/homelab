@@ -113,6 +113,29 @@ in
     wantedBy = [ "timers.target" ];
   };
 
+  # Fail-closed policy routing: forwarded traffic that no sing-box rule claimed
+  # is blackholed instead of leaking out ppp0 while the tunnel is down
+  # (restarts, crashes, failed config checks). The priority sits below the
+  # sing-box auto_route rules (8000-9010) and above the main table (32766), so
+  # while sing-box is up its 9003 rule steers LAN traffic into the tun first;
+  # nucbox local traffic is iif lo and skips the rule, sing-box marks its own
+  # sockets with fwmark 0x80000 (rules 5210). Escape hatch: ip rule del pref 10000.
+  systemd.services.split-vpn-guard = {
+    description = "Blackhole forwarded traffic that bypasses the split-vpn tun";
+    after = [ "network-online.target" ];
+    wantedBy = [ "multi-user.target" ];
+    path = [ pkgs.iproute2 ];
+    serviceConfig = commonHardening // {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+    };
+    script = ''
+      ip rule show | grep -q "10000:" || ip rule add pref 10000 not iif lo blackhole
+      ip -6 rule show | grep -q "10000:" || ip -6 rule add pref 10000 not iif lo blackhole
+    '';
+  };
+
   systemd.services.split-vpn = {
     description = "Split VPN egress: openai + antizapret via vless, rest direct";
     after = [ "network-online.target" ];
