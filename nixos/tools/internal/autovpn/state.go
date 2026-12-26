@@ -33,22 +33,24 @@ type StateFile struct {
 }
 
 type PolicyConfig struct {
-	TierDurations    []time.Duration
-	EvidenceCap      int
-	RemovalSpacing   time.Duration
-	MaxRules         int
-	BackoffAfterNoEv int
-	BackoffDurations []time.Duration
+	TierDurations         []time.Duration
+	EvidenceCap           int
+	RemovalSpacing        time.Duration
+	MaxRules              int
+	BackoffAfterNoEv      int
+	BackoffDurations      []time.Duration
+	ForgetAfterNoEvidence int
 }
 
 func DefaultPolicyConfig() PolicyConfig {
 	return PolicyConfig{
-		TierDurations:    []time.Duration{30 * time.Minute, 6 * time.Hour, 24 * time.Hour},
-		EvidenceCap:      8,
-		RemovalSpacing:   5 * time.Minute,
-		MaxRules:         64,
-		BackoffAfterNoEv: 4,
-		BackoffDurations: []time.Duration{1 * time.Hour, 6 * time.Hour, 24 * time.Hour},
+		TierDurations:         []time.Duration{30 * time.Minute, 6 * time.Hour, 24 * time.Hour},
+		EvidenceCap:           8,
+		RemovalSpacing:        5 * time.Minute,
+		MaxRules:              64,
+		BackoffAfterNoEv:      4,
+		BackoffDurations:      []time.Duration{1 * time.Hour, 6 * time.Hour, 24 * time.Hour},
+		ForgetAfterNoEvidence: 12, // 3 backoff tiers × BackoffAfterNoEv: the ladder is exhausted
 	}
 }
 
@@ -127,6 +129,7 @@ func (s *StateFile) Expire(now time.Time) []string {
 		if !domain.RuleExpires.After(now) && !domain.RuleExpires.IsZero() {
 			domain.RuleExpires = time.Time{}
 			domain.Tier = 0
+			domain.CleanDirect = nil
 			changed = append(changed, name)
 		}
 		if domain.RuleExpires.IsZero() && len(domain.Evidence) == 0 && domain.LastProbe.Before(now.Add(-7*24*time.Hour)) {
@@ -233,6 +236,21 @@ func (s *StateFile) NoteProbeOutcome(name string, pair Evidence, policy PolicyCo
 	}
 	domain.ProbeBlockTill = now.Add(policy.BackoffDurations[tier-1])
 	return domain.ProbeBlockTill, true
+}
+
+// ForgetWithoutEvidence drops a domain whose probe streak reached
+// policy.ForgetAfterNoEvidence without a single evidence pair, so noise
+// domains cannot accumulate in the state forever; an active rule survives.
+func (s *StateFile) ForgetWithoutEvidence(name string, policy PolicyConfig, now time.Time) bool {
+	domain, ok := s.Domains[name]
+	if !ok || domain.RuleExpires.After(now) {
+		return false
+	}
+	if domain.NoEvidenceRuns < policy.ForgetAfterNoEvidence {
+		return false
+	}
+	delete(s.Domains, name)
+	return true
 }
 
 // ProbeBlocked reports whether the domain must not be probed at now.

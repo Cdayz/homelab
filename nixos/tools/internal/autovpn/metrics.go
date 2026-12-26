@@ -14,6 +14,7 @@ type Metrics struct {
 	ProbeSeconds  *prometheus.HistogramVec
 	QueueLength   prometheus.Gauge
 	FetchFailures prometheus.Counter
+	Forgets       prometheus.Counter
 }
 
 func NewMetrics() *Metrics {
@@ -42,6 +43,9 @@ func NewMetrics() *Metrics {
 		}),
 		FetchFailures: promauto.NewCounter(prometheus.CounterOpts{
 			Name: "split_autovpn_fetch_failures_total", Help: "clash_api snapshot fetch failures since start",
+		}),
+		Forgets: promauto.NewCounter(prometheus.CounterOpts{
+			Name: "split_autovpn_forgets_total", Help: "domains forgotten after useless probes",
 		}),
 	}
 }

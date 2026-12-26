@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -344,4 +345,91 @@ func TestStateExpire(t *testing.T) {
 	changed := state.Expire(t0.Add(31 * time.Minute))
 	require.Contains(t, changed, "gone.example")
 	require.Empty(t, state.ActiveRules(t0.Add(32*time.Minute)))
+}
+
+func TestStateForgetsDomainAfterUselessProbes(t *testing.T) {
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	policy.ForgetAfterNoEvidence = 3
+	t0 := time.Now()
+	useless := Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeHTTPError, VLESS: OutcomeHTTPError}
+
+	state.NoteProbeOutcome("noise.example", useless, policy, t0)
+	require.False(t, state.ForgetWithoutEvidence("noise.example", policy, t0), "streak below the threshold keeps the domain")
+
+	state.NoteProbeOutcome("noise.example", useless, policy, t0.Add(time.Minute))
+	require.False(t, state.ForgetWithoutEvidence("noise.example", policy, t0.Add(time.Minute)))
+	require.Contains(t, state.Domains, "noise.example")
+
+	state.NoteProbeOutcome("noise.example", useless, policy, t0.Add(2*time.Minute))
+	require.True(t, state.ForgetWithoutEvidence("noise.example", policy, t0.Add(2*time.Minute)), "streak at the threshold forgets the domain")
+	require.NotContains(t, state.Domains, "noise.example")
+}
+
+func TestStateForgetKeepsActiveRuleAndResetsOnEvidence(t *testing.T) {
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	policy.ForgetAfterNoEvidence = 2
+	t0 := time.Now()
+	_, err := state.AddEvidence("blocked.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0)
+	require.NoError(t, err)
+	_, err = state.AddEvidence("blocked.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.5", Direct: OutcomeTCPTimeout, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.Len(t, state.ActiveRules(t0.Add(2*time.Minute)), 1)
+
+	useless := Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeHTTPError, VLESS: OutcomeHTTPError}
+	state.NoteProbeOutcome("blocked.example", useless, policy, t0.Add(3*time.Minute))
+	state.NoteProbeOutcome("blocked.example", useless, policy, t0.Add(4*time.Minute))
+	require.False(t, state.ForgetWithoutEvidence("blocked.example", policy, t0.Add(4*time.Minute)), "active rule survives the threshold")
+
+	state.NoteProbeOutcome("blocked.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0.Add(5*time.Minute))
+	require.False(t, state.ForgetWithoutEvidence("blocked.example", policy, t0.Add(5*time.Minute)), "a real evidence pair resets the streak")
+}
+
+func TestExpireClearsCleanDirectForFreshRule(t *testing.T) {
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	t0 := time.Now()
+	_, err := state.AddEvidence("x.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0)
+	require.NoError(t, err)
+	_, err = state.AddEvidence("x.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.5", Direct: OutcomeTCPTimeout, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.Len(t, state.ActiveRules(t0.Add(2*time.Minute)), 1)
+
+	require.False(t, state.NoteCleanDirect("x.example", t0.Add(10*time.Minute), policy), "first clean check keeps the rule")
+
+	require.Contains(t, state.Expire(t0.Add(31*time.Minute)), "x.example")
+
+	_, err = state.AddEvidence("x.example", Evidence{At: t0.Add(time.Hour), IP: "1.2.3.4", Direct: OutcomeTLSError, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Hour))
+	require.NoError(t, err)
+	_, err = state.AddEvidence("x.example", Evidence{At: t0.Add(61 * time.Minute), IP: "1.2.3.5", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0.Add(61*time.Minute))
+	require.NoError(t, err)
+	require.Len(t, state.ActiveRules(t0.Add(62*time.Minute)), 1, "rule re-activated")
+
+	require.False(t, state.NoteCleanDirect("x.example", t0.Add(65*time.Minute), policy), "one clean check must not retire a fresh rule")
+	require.True(t, state.NoteCleanDirect("x.example", t0.Add(71*time.Minute), policy), "second spaced check removes the rule")
+}
+
+func TestProbeMetricsCarryRouteLabels(t *testing.T) {
+	service := &Service{metrics: NewMetrics()}
+	started := time.Now()
+	service.recordProbe(RouteDirect, ProbeResult{Outcome: OutcomeFullDownload}, started)
+	service.recordProbe(RouteVLESS, ProbeResult{Outcome: OutcomeTLSError}, started)
+
+	families, err := prometheus.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	routes := map[string]bool{}
+	for _, family := range families {
+		if family.GetName() != "split_autovpn_probe_seconds" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			for _, label := range metric.GetLabel() {
+				if label.GetName() == "route" {
+					routes[label.GetValue()] = true
+				}
+			}
+		}
+	}
+	require.Equal(t, map[string]bool{"direct": true, "vless": true}, routes, "each route observes its own histogram series")
 }

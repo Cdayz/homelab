@@ -208,10 +208,10 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 	for _, ip := range public {
 		started := time.Now()
 		direct := Probe(ctx, RouteDirect, s.cfg.ProbeDirectAddr, host, ip.String(), s.cfg.Probe)
+		s.recordProbe(RouteDirect, direct, started)
+		vlessStarted := time.Now()
 		vless := Probe(ctx, RouteVLESS, s.cfg.ProbeVLESSAddr, host, ip.String(), s.cfg.Probe)
-		s.metrics.Probes.WithLabelValues(string(RouteDirect), string(direct.Outcome)).Inc()
-		s.metrics.Probes.WithLabelValues(string(RouteVLESS), string(vless.Outcome)).Inc()
-		s.metrics.ProbeSeconds.WithLabelValues(string(RouteDirect)).Observe(time.Since(started).Seconds())
+		s.recordProbe(RouteVLESS, vless, vlessStarted)
 		log.Info("probe pair", "ip", ip, "direct", direct.Outcome, "vless", vless.Outcome,
 			"direct_bytes", direct.Bytes, "vless_bytes", vless.Bytes, "dns_mismatch", dnsMismatch)
 
@@ -222,7 +222,11 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 			log.Info("rule activated", "tier", s.state.Domain(host).Tier, "observe", s.cfg.Observe)
 		}
 		blockedTill, blocked := s.state.NoteProbeOutcome(host, pair, s.cfg.Policy, time.Now())
-		if blocked {
+		forgotten := s.state.ForgetWithoutEvidence(host, s.cfg.Policy, time.Now())
+		if forgotten {
+			s.metrics.Forgets.Inc()
+			log.Info("domain forgotten after useless probes", "no_evidence_runs", s.cfg.Policy.ForgetAfterNoEvidence)
+		} else if blocked {
 			log.Info("probe backoff", "host", host, "no_evidence_runs", s.state.Domain(host).NoEvidenceRuns, "till", blockedTill)
 		}
 		saveErr := s.state.Save(s.cfg.StatePath)
@@ -240,6 +244,11 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 			}
 		}
 	}
+}
+
+func (s *Service) recordProbe(route Route, result ProbeResult, started time.Time) {
+	s.metrics.Probes.WithLabelValues(string(route), string(result.Outcome)).Inc()
+	s.metrics.ProbeSeconds.WithLabelValues(string(route)).Observe(time.Since(started).Seconds())
 }
 
 func sameAddrSet(a, b []netip.Addr) bool {
