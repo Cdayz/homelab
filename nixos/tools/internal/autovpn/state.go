@@ -16,12 +16,14 @@ type Evidence struct {
 }
 
 type DomainState struct {
-	Name        string    `json:"name"`
-	Evidence    []Evidence `json:"evidence"`
-	Tier        int       `json:"tier"`
-	RuleExpires time.Time `json:"rule_expires,omitempty"`
-	CleanDirect []time.Time `json:"clean_direct,omitempty"`
-	LastProbe   time.Time `json:"last_probe,omitempty"`
+	Name           string      `json:"name"`
+	Evidence       []Evidence  `json:"evidence"`
+	Tier           int         `json:"tier"`
+	RuleExpires    time.Time   `json:"rule_expires,omitempty"`
+	CleanDirect    []time.Time `json:"clean_direct,omitempty"`
+	LastProbe      time.Time   `json:"last_probe,omitempty"`
+	NoEvidenceRuns int         `json:"no_evidence_runs,omitempty"`
+	ProbeBlockTill time.Time   `json:"probe_block_till,omitempty"`
 }
 
 type StateFile struct {
@@ -31,18 +33,22 @@ type StateFile struct {
 }
 
 type PolicyConfig struct {
-	TierDurations  []time.Duration
-	EvidenceCap    int
-	RemovalSpacing time.Duration
-	MaxRules       int
+	TierDurations    []time.Duration
+	EvidenceCap      int
+	RemovalSpacing   time.Duration
+	MaxRules         int
+	BackoffAfterNoEv int
+	BackoffDurations []time.Duration
 }
 
 func DefaultPolicyConfig() PolicyConfig {
 	return PolicyConfig{
-		TierDurations:  []time.Duration{30 * time.Minute, 6 * time.Hour, 24 * time.Hour},
-		EvidenceCap:    8,
-		RemovalSpacing: 5 * time.Minute,
-		MaxRules:       64,
+		TierDurations:    []time.Duration{30 * time.Minute, 6 * time.Hour, 24 * time.Hour},
+		EvidenceCap:      8,
+		RemovalSpacing:   5 * time.Minute,
+		MaxRules:         64,
+		BackoffAfterNoEv: 4,
+		BackoffDurations: []time.Duration{1 * time.Hour, 6 * time.Hour, 24 * time.Hour},
 	}
 }
 
@@ -205,6 +211,34 @@ func (s *StateFile) ResetCleanDirect(name string) {
 	if domain, ok := s.Domains[name]; ok {
 		domain.CleanDirect = nil
 	}
+}
+
+// NoteProbeOutcome tracks non-informative probe pairs; after
+// BackoffAfterNoEv in a row the domain stops being probed for an escalating
+// period. A real evidence pair resets the streak.
+func (s *StateFile) NoteProbeOutcome(name string, pair Evidence, policy PolicyConfig, now time.Time) (time.Time, bool) {
+	domain := s.Domain(name)
+	if pair.Direct.DirectFailed() && pair.VLESS == OutcomeFullDownload {
+		domain.NoEvidenceRuns = 0
+		domain.ProbeBlockTill = time.Time{}
+		return time.Time{}, false
+	}
+	domain.NoEvidenceRuns++
+	if domain.NoEvidenceRuns < policy.BackoffAfterNoEv {
+		return time.Time{}, false
+	}
+	tier := domain.NoEvidenceRuns / policy.BackoffAfterNoEv
+	if tier > len(policy.BackoffDurations) {
+		tier = len(policy.BackoffDurations)
+	}
+	domain.ProbeBlockTill = now.Add(policy.BackoffDurations[tier-1])
+	return domain.ProbeBlockTill, true
+}
+
+// ProbeBlocked reports whether the domain must not be probed at now.
+func (s *StateFile) ProbeBlocked(name string, now time.Time) bool {
+	domain, ok := s.Domains[name]
+	return ok && domain.ProbeBlockTill.After(now)
 }
 
 // Forget drops all knowledge of a domain.

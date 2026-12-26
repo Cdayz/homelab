@@ -136,7 +136,11 @@ func (s *Service) enqueueProbe(ctx context.Context, host string, priority bool) 
 	if s.state.Paused {
 		return
 	}
-	if s.excluded(host) || s.isRuleActive(host, time.Now()) {
+	now := time.Now()
+	if s.excluded(host) || s.isRuleActive(host, now) {
+		return
+	}
+	if !priority && s.state.ProbeBlocked(host, now) {
 		return
 	}
 	select {
@@ -216,6 +220,10 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 		activated, err := s.state.AddEvidence(host, pair, s.cfg.Policy, time.Now())
 		if err == nil && activated {
 			log.Info("rule activated", "tier", s.state.Domain(host).Tier, "observe", s.cfg.Observe)
+		}
+		blockedTill, blocked := s.state.NoteProbeOutcome(host, pair, s.cfg.Policy, time.Now())
+		if blocked {
+			log.Info("probe backoff", "host", host, "no_evidence_runs", s.state.Domain(host).NoEvidenceRuns, "till", blockedTill)
 		}
 		saveErr := s.state.Save(s.cfg.StatePath)
 		s.mu.Unlock()
@@ -360,8 +368,8 @@ type ControlRequest struct {
 }
 
 type ControlResponse struct {
-	Ok   bool `json:"ok"`
-	Data any  `json:"data,omitempty"`
+	Ok   bool   `json:"ok"`
+	Data any    `json:"data,omitempty"`
 	Err  string `json:"err,omitempty"`
 }
 

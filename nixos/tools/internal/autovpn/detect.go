@@ -36,7 +36,7 @@ type DetectorConfig struct {
 func DefaultDetectorConfig() DetectorConfig {
 	return DetectorConfig{
 		StallWindow:      4 * time.Second,
-		MinBodyBytes:     4 * 1024,
+		MinBodyBytes:     8 * 1024,
 		MaxEvidenceBytes: 64 * 1024,
 		MinStallLifetime: 2 * time.Second,
 		DialTimeoutFloor: 4 * time.Second,

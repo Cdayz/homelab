@@ -268,6 +268,38 @@ func TestRuleSetsWriteSeedAndIdempotence(t *testing.T) {
 	require.False(t, changed, "identical content is not rewritten")
 }
 
+func TestProbeBackoffEscalatesAndResets(t *testing.T) {
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	t0 := time.Now()
+	useless := Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeHTTPError, VLESS: OutcomeHTTPError}
+
+	for i := 1; i <= 3; i++ {
+		_, blocked := state.NoteProbeOutcome("tracker.example", useless, policy, t0.Add(time.Duration(i)*time.Minute))
+		require.False(t, blocked, "runs %d below the backoff threshold", i)
+		require.False(t, state.ProbeBlocked("tracker.example", t0.Add(time.Duration(i)*time.Minute)))
+	}
+	_, blocked := state.NoteProbeOutcome("tracker.example", useless, policy, t0.Add(4*time.Minute))
+	require.True(t, blocked)
+	require.True(t, state.ProbeBlocked("tracker.example", t0.Add(5*time.Minute)), "1h block holds")
+
+	require.False(t, state.ProbeBlocked("tracker.example", t0.Add(2*time.Hour)), "block expired")
+
+	for i := 5; i <= 7; i++ {
+		_, blocked = state.NoteProbeOutcome("tracker.example", useless, policy, t0.Add(time.Duration(i)*time.Hour))
+		require.True(t, blocked, "streak %d keeps a 1h block", i)
+	}
+	_, blocked = state.NoteProbeOutcome("tracker.example", useless, policy, t0.Add(8*time.Hour))
+	require.True(t, blocked, "streak 8 escalates to 6h")
+	require.True(t, state.ProbeBlocked("tracker.example", t0.Add(9*time.Hour)))
+
+	state.NoteProbeOutcome("tracker.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeTCPTimeout, VLESS: OutcomeFullDownload}, policy, t0.Add(10*time.Hour))
+	require.False(t, state.ProbeBlocked("tracker.example", t0.Add(10*time.Hour)), "real evidence resets the block")
+
+	state.Forget("tracker.example")
+	require.False(t, state.ProbeBlocked("tracker.example", t0), "forget clears backoff too")
+}
+
 func TestStateExpire(t *testing.T) {
 	state := &StateFile{Domains: make(map[string]*DomainState)}
 	policy := DefaultPolicyConfig()
@@ -276,9 +308,9 @@ func TestStateExpire(t *testing.T) {
 	require.NoError(t, err)
 	_, err = state.AddEvidence("gone.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.5", Direct: OutcomeTCPTimeout, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
 	require.NoError(t, err)
-	require.Len(t, state.ActiveRules(t0.Add(2 * time.Minute)), 1)
+	require.Len(t, state.ActiveRules(t0.Add(2*time.Minute)), 1)
 
 	changed := state.Expire(t0.Add(31 * time.Minute))
 	require.Contains(t, changed, "gone.example")
-	require.Empty(t, state.ActiveRules(t0.Add(32 * time.Minute)))
+	require.Empty(t, state.ActiveRules(t0.Add(32*time.Minute)))
 }
