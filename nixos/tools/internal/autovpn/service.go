@@ -85,6 +85,7 @@ func (s *Service) Run(ctx context.Context) error {
 	if s.cfg.Observe {
 		s.metrics.Observe.Set(1)
 	}
+	s.metrics.DomainsTracked.Set(float64(len(s.state.Domains)))
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error { return s.pollLoop(ctx) })
 	for range s.cfg.MaxConcurrentProbes {
@@ -293,6 +294,7 @@ func (s *Service) expiryLoop(ctx context.Context) error {
 		s.mu.Lock()
 		changed := s.state.Expire(time.Now())
 		err := s.state.Save(s.cfg.StatePath)
+		s.metrics.DomainsTracked.Set(float64(len(s.state.Domains)))
 		s.mu.Unlock()
 		if err != nil {
 			s.log.Error("save state", "err", err)

@@ -6,15 +6,16 @@ import (
 )
 
 type Metrics struct {
-	RulesActive   prometheus.Gauge
-	RulesPaused   prometheus.Gauge
-	Observe       prometheus.Gauge
-	Candidates    *prometheus.CounterVec
-	Probes        *prometheus.CounterVec
-	ProbeSeconds  *prometheus.HistogramVec
-	QueueLength   prometheus.Gauge
-	FetchFailures prometheus.Counter
-	Forgets       prometheus.Counter
+	RulesActive    prometheus.Gauge
+	RulesPaused    prometheus.Gauge
+	Observe        prometheus.Gauge
+	Candidates     *prometheus.CounterVec
+	Probes         *prometheus.CounterVec
+	ProbeSeconds   *prometheus.HistogramVec
+	QueueLength    prometheus.Gauge
+	FetchFailures  prometheus.Counter
+	Forgets        prometheus.Counter
+	DomainsTracked prometheus.Gauge
 }
 
 func NewMetrics() *Metrics {
@@ -46,6 +47,9 @@ func NewMetrics() *Metrics {
 		}),
 		Forgets: promauto.NewCounter(prometheus.CounterOpts{
 			Name: "split_autovpn_forgets_total", Help: "domains forgotten after useless probes",
+		}),
+		DomainsTracked: promauto.NewGauge(prometheus.GaugeOpts{
+			Name: "split_autovpn_domains_tracked", Help: "domains currently present in the state file",
 		}),
 	}
 }
