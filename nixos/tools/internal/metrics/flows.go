@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"os"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -142,11 +144,22 @@ func AggregateFlows(cons []clashConn, network string, now time.Time) map[string]
 	return stats
 }
 
-// ClashFlowCollector polls the sing-box clash API and debug HTTP on every scrape.
+// The debug server mounts everything under /debug and reports rss in MiB.
+const debugMemoryPath = "/debug/memory"
+
+type resolvedEndpoints struct {
+	endpoints SingboxEndpoints
+	client    *http.Client
+}
+
+// ClashFlowCollector polls the sing-box clash API and debug HTTP on every
+// scrape. The endpoints resolve lazily: split-metrics can start before
+// split-vpn wrote the config, a failed resolve skips one scrape and retries.
 type ClashFlowCollector struct {
-	baseURL  string
-	debugURL string
-	client   *http.Client
+	configPath string
+
+	mu       sync.Mutex
+	resolved *resolvedEndpoints
 
 	flows      *prometheus.Desc
 	maxAge     *prometheus.Desc
@@ -154,25 +167,13 @@ type ClashFlowCollector struct {
 	tcpFlows   *prometheus.Desc
 	memory     *prometheus.Desc
 	goroutines *prometheus.Desc
+	rss        *prometheus.Desc
 }
 
-// NewClashFlowCollector reads the endpoints from the sing-box config path.
-func NewClashFlowCollector(configPath string) (*ClashFlowCollector, error) {
-	endpoints, err := ReadSingboxEndpoints(configPath)
-	if err != nil {
-		return nil, err
-	}
-	c := &ClashFlowCollector{
-		baseURL:  endpoints.ClashAPI,
-		debugURL: endpoints.DebugAPI,
-		client: &http.Client{
-			Timeout: 2 * time.Second,
-			Transport: bearerTransport{
-				secret: endpoints.Secret,
-				base:   http.DefaultTransport,
-			},
-		},
-	}
+// NewClashFlowCollector builds the collector reading endpoints lazily from
+// the sing-box config path.
+func NewClashFlowCollector(configPath string) *ClashFlowCollector {
+	c := &ClashFlowCollector{configPath: configPath}
 	labels := []string{"outbound"}
 	c.flows = prometheus.NewDesc("singbox_udp_flows", "Active UDP flows per sing-box outbound.", labels, nil)
 	c.maxAge = prometheus.NewDesc("singbox_udp_flow_age_seconds_max", "Age of the oldest active UDP flow per outbound.", labels, nil)
@@ -180,7 +181,8 @@ func NewClashFlowCollector(configPath string) (*ClashFlowCollector, error) {
 	c.tcpFlows = prometheus.NewDesc("singbox_tcp_flows", "Active TCP connections per sing-box outbound.", labels, nil)
 	c.memory = prometheus.NewDesc("singbox_memory_bytes", "Memory usage reported by the clash API.", nil, nil)
 	c.goroutines = prometheus.NewDesc("singbox_goroutines", "Goroutine count from the sing-box debug HTTP server.", nil, nil)
-	return c, nil
+	c.rss = prometheus.NewDesc("singbox_rss_bytes", "Process RSS from the sing-box debug HTTP server.", nil, nil)
+	return c
 }
 
 // Describe implements prometheus.Collector.
@@ -191,18 +193,23 @@ func (c *ClashFlowCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.tcpFlows
 	ch <- c.memory
 	ch <- c.goroutines
+	ch <- c.rss
 }
 
 // Collect implements prometheus.Collector.
 func (c *ClashFlowCollector) Collect(ch chan<- prometheus.Metric) {
+	state, ok := c.resolve()
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/connections", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, state.endpoints.ClashAPI+"/connections", nil)
 	if err != nil {
 		return
 	}
-	resp, err := c.client.Do(req)
+	resp, err := state.client.Do(req)
 	if err != nil {
 		return
 	}
@@ -230,38 +237,64 @@ func (c *ClashFlowCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	ch <- prometheus.MustNewConstMetric(c.memory, prometheus.GaugeValue, float64(parsed.Memory))
 
-	if c.debugURL == "" {
+	if state.endpoints.DebugAPI == "" {
 		return
 	}
-	goroutines, err := c.fetchGoroutines(ctx)
+	goroutines, rssBytes, err := c.fetchDebugStats(ctx, state)
 	if err != nil {
 		return
 	}
 	ch <- prometheus.MustNewConstMetric(c.goroutines, prometheus.GaugeValue, float64(goroutines))
+	ch <- prometheus.MustNewConstMetric(c.rss, prometheus.GaugeValue, rssBytes)
 }
 
-// fetchGoroutines reads /debug/memory; the numeric goroutine field is the
-// only numeric entry there, the memory fields are human-formatted strings.
-func (c *ClashFlowCollector) fetchGoroutines(ctx context.Context) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.debugURL+"/memory", nil)
-	if err != nil {
-		return 0, err
+func (c *ClashFlowCollector) resolve() (resolvedEndpoints, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resolved != nil {
+		return *c.resolved, true
 	}
-	resp, err := c.client.Do(req)
+	endpoints, err := ReadSingboxEndpoints(c.configPath)
 	if err != nil {
-		return 0, err
+		slog.Warn("sing-box endpoints not available yet", "err", err)
+		return resolvedEndpoints{}, false
+	}
+	c.resolved = &resolvedEndpoints{
+		endpoints: endpoints,
+		client: &http.Client{
+			Timeout: 2 * time.Second,
+			Transport: bearerTransport{
+				secret: endpoints.Secret,
+				base:   http.DefaultTransport,
+			},
+		},
+	}
+	return *c.resolved, true
+}
+
+// fetchDebugStats reads /debug/memory. Only goroutines and rss are numeric,
+// the memory fields there are human-formatted strings.
+func (c *ClashFlowCollector) fetchDebugStats(ctx context.Context, state resolvedEndpoints) (goroutines int, rssBytes float64, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, state.endpoints.DebugAPI+debugMemoryPath, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	resp, err := state.client.Do(req)
+	if err != nil {
+		return 0, 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("debug /memory: %s", resp.Status)
+		return 0, 0, fmt.Errorf("debug %s: %s", debugMemoryPath, resp.Status)
 	}
 	var memory struct {
-		Goroutines int `json:"goroutines"`
+		Goroutines int     `json:"goroutines"`
+		RSS        float64 `json:"rss"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&memory); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return memory.Goroutines, nil
+	return memory.Goroutines, memory.RSS * 1024 * 1024, nil
 }
 
 type bearerTransport struct {

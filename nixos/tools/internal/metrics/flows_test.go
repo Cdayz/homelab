@@ -2,11 +2,15 @@ package metrics
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 )
 
@@ -97,4 +101,34 @@ func TestReadSingboxEndpointsRequiresClashAPI(t *testing.T) {
 
 	_, err := ReadSingboxEndpoints(path)
 	require.Error(t, err)
+}
+
+// split-metrics starts before split-vpn wrote the config: a failed resolve
+// must skip the scrape, not kill the exporter, and retry on the next scrape.
+func TestCollectorWithoutConfigEmitsNothingAndKeepsRetry(t *testing.T) {
+	clash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"memory": 12345, "connections": []}`))
+	}))
+	defer clash.Close()
+
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	collector := NewClashFlowCollector(configPath)
+
+	ch := make(chan prometheus.Metric, 16)
+	collector.Collect(ch)
+	require.Empty(t, ch, "unresolved endpoints emit nothing")
+
+	config := map[string]any{
+		"experimental": map[string]any{
+			"clash_api": map[string]any{
+				"external_controller": strings.TrimPrefix(clash.URL, "http://"),
+			},
+		},
+	}
+	raw, err := json.Marshal(config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(configPath, raw, 0o600))
+
+	collector.Collect(ch)
+	require.NotEmpty(t, ch, "resolve retries on the next scrape and serves metrics")
 }

@@ -30,12 +30,7 @@ func main() {
 	defer stop()
 
 	prometheus.MustRegister(metrics.TCPCollector{})
-	flowCollector, err := metrics.NewClashFlowCollector(*configPath)
-	if err != nil {
-		slog.Error("clash flow collector", "err", err)
-		os.Exit(1)
-	}
-	prometheus.MustRegister(flowCollector)
+	prometheus.MustRegister(metrics.NewClashFlowCollector(*configPath))
 	exporter := metrics.New(
 		"/var/lib/split-vpn/last-success",
 		"split-vpn-ruleset.service",
