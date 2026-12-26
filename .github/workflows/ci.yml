@@ -12,14 +12,14 @@ jobs:
       run:
         working-directory: nixos/tools
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: nixos/tools/go.mod
           cache-dependency-path: nixos/tools/go.sum
       - run: go test ./...
       - run: go vet ./...
-      - uses: golangci/golangci-lint-action@v7
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.16.0
           working-directory: nixos/tools
@@ -28,6 +28,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: DeterminateSystems/nix-installer-action@v23
       - run: nix eval .#nixosConfigurations.nucbox.config.system.build.toplevel.drvPath
         working-directory: nixos
