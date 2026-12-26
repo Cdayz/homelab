@@ -10,8 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
+
+	goYaml "go.yaml.in/yaml/v3"
 )
 
 func main() {
@@ -106,7 +109,7 @@ func encryptDir(dir string) error {
 			if err != nil {
 				return fmt.Errorf("decrypt %s: %w", encrypted, err)
 			}
-			if plain == string(rawContent) {
+			if sameYAML(plain, string(rawContent)) {
 				continue
 			}
 		}
@@ -129,16 +132,34 @@ func decryptDir(dir string) error {
 	}
 	for _, encrypted := range encryptedFiles {
 		raw := strings.TrimSuffix(encrypted, ".yaml") + ".raw.yaml"
-		slog.Info("decrypting", "encrypted", encrypted, "raw", raw)
 		plain, err := sops("decrypt", encrypted)
 		if err != nil {
 			return fmt.Errorf("decrypt %s: %w", encrypted, err)
 		}
+		if rawContent, err := os.ReadFile(raw); err == nil && sameYAML(string(rawContent), plain) {
+			continue
+		}
+		slog.Info("decrypting", "encrypted", encrypted, "raw", raw)
 		if err := os.WriteFile(raw, []byte(plain), 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", raw, err)
 		}
 	}
 	return nil
+}
+
+// sameYAML reports whether two YAML documents carry the same data regardless
+// of formatting, so unchanged secrets skip re-encryption: sops canonicalizes
+// YAML on decrypt, and a text comparison against the hand-written raw file
+// never matches, churning the ciphertext on every run.
+func sameYAML(a, b string) bool {
+	var left, right any
+	if err := goYaml.Unmarshal([]byte(a), &left); err != nil {
+		return false
+	}
+	if err := goYaml.Unmarshal([]byte(b), &right); err != nil {
+		return false
+	}
+	return reflect.DeepEqual(left, right)
 }
 
 // dirEntries — отсортированные файлы каталога: либо только raw-версии,
