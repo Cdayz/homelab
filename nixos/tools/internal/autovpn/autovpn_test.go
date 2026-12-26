@@ -347,6 +347,17 @@ func TestStateExpire(t *testing.T) {
 	require.Empty(t, state.ActiveRules(t0.Add(32*time.Minute)))
 }
 
+func TestExcludedCoversSuffixesAndWholeTLD(t *testing.T) {
+	service := &Service{cfg: Config{ManualDirect: []string{"ru", "github.com"}}}
+
+	require.True(t, service.excluded("wildberries.ru"), "TLD entry covers every .ru domain")
+	require.True(t, service.excluded("api.geobasket.ru"), "nested subdomain covered")
+	require.True(t, service.excluded("github.com"), "exact entry covered")
+	require.True(t, service.excluded("api.github.com"), "subdomain of exact entry covered")
+	require.False(t, service.excluded("vkuserapi.com"), "bare TLD must not match lookalike domains")
+	require.False(t, service.excluded("example.org"), "unlisted domain stays probeable")
+}
+
 func TestStateForgetsDomainAfterUselessProbes(t *testing.T) {
 	state := &StateFile{Domains: make(map[string]*DomainState)}
 	policy := DefaultPolicyConfig()
