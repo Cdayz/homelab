@@ -91,7 +91,7 @@
 
 ## Сравнение DPI-инструментов на проблемных доменах
 
-26 декабря, ночь. Изолированный netns на nucbox (veth 198.18.221.0/24, NAT через ppp0), трафик не касался рабочей сети и туннелей. Один IP на домен на всю матрицу, curl с полным скачиванием тела, таймаут 8 с, ветки с gzip и без. 6 маршрутов: baseline, zapret2 1.0.7 multisplit(pos=2,sniext,midsld), zapret2 multidisorder(тот же pos), ByeDPI 0.17.3 split-at-SNI (-s 0+s, socks внутри netns), B4 v1.96.0 (tcp + middle_sni, saved lab set), VLESS-контроль через временный sing-box. Перехват проверен логами инструментов и счётчиками NFQUEUE. Полные данные: tmp-hacks/dpi-lab/results.csv, логи в logs.tgz.
+26 декабря, ночь. Изолированный netns на nucbox (veth 198.18.221.0/24, NAT через ppp0), трафик не касался рабочей сети и туннелей. Один IP на домен на всю матрицу, curl с полным скачиванием тела, таймаут 8 с, ветки с gzip и без. 6 маршрутов: baseline, zapret2 1.0.7 multisplit(pos=2,sniext,midsld), zapret2 multidisorder(тот же pos), ByeDPI 0.17.3 split-at-SNI (-s 0+s, socks внутри netns), B4 v1.96.0 (tcp + middle_sni, saved lab set), VLESS-контроль через временный sing-box. Перехват проверен логами инструментов и счётчиками NFQUEUE.
 
 Порог зависания стабилен внутри домена и совпадает во всех прямых маршрутах: areweoverelectronyet.com 16-20 КБ, e2b.dev 9-13 КБ, x2c-lang.dev 14-20 КБ, jyn.dev/peachsim.com 17-20 КБ без сжатия. Полные размеры через VLESS: 261-690 КБ на тяжёлых.
 

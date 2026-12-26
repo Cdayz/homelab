@@ -45,8 +45,8 @@ sudo -u blackbox-exporter ip route get 77.88.8.8 ipproto udp dport 53
 ```
 
 Эти пробы стартуют на nucbox. Состояние `eno1` показывает линк до Keenetic,
-а задержки от ПК до роутеров измеряются отдельно
-[скриптом match-ping](./latency-check.md).
+а сопоставление задержек от ПК с пробами описано в
+[latency-check](./latency-check.md).
 
 ## Состав
 

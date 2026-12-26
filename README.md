@@ -86,5 +86,4 @@ Host nucbox
   `secrets/`, flake
 - `nixos/tools/` — Go-утилиты: make-singbox, ruleset, secrets, split-metrics,
   split-autovpn
-- `scripts/` — вспомогательные скрипты (match-ping, keenetic-status)
 - `docs/` — подробные доки по темам
