@@ -129,6 +129,7 @@ in
   systemd.services.split-vpn-guard = {
     description = "Blackhole forwarded traffic that bypasses the split-vpn tun";
     after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
     path = [ pkgs.iproute2 pkgs.gnugrep ];
     serviceConfig = commonHardening // {
