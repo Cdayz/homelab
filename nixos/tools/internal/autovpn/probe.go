@@ -104,7 +104,10 @@ func Probe(ctx context.Context, route Route, proxyAddr, host, ip string, cfg Pro
 }
 
 // redirectTarget resolves a Location header against the original host; ok is
-// false for cross-domain and plaintext http targets.
+// false for cross-domain and plaintext http targets. Same site means the
+// hosts have the same label count and differ at most in the leftmost label
+// (example.com to www./en./m.example.com), which keeps shared-hosting
+// domains like pages.dev from vouching for each other.
 func redirectTarget(host, location string) (target, path string, ok bool) {
 	if location == "" {
 		return "", "", false
@@ -119,10 +122,7 @@ func redirectTarget(host, location string) (target, path string, ok bool) {
 	if parsed.Scheme != "https" {
 		return "", "", false
 	}
-	sameSite := parsed.Host == host ||
-		parsed.Host == "www."+host ||
-		host == "www."+parsed.Host
-	if !sameSite {
+	if !sameSiteHost(host, parsed.Host) {
 		return "", "", false
 	}
 	if parsed.Path == "" {
@@ -130,6 +130,22 @@ func redirectTarget(host, location string) (target, path string, ok bool) {
 	}
 	return parsed.Host, parsed.Path, true
 }
+
+// sameSiteHost compares hosts after stripping common mirror prefixes, so
+// www./en./m. variants vouch for each other while shared-hosting neighbours
+// (x.pages.dev vs y.pages.dev) do not.
+func sameSiteHost(a, b string) bool {
+	return stripMirrorPrefix(a) == stripMirrorPrefix(b)
+}
+
+func stripMirrorPrefix(host string) string {
+	if i := strings.IndexByte(host, '.'); i > 0 && mirrorPrefixes[host[:i]] {
+		return host[i+1:]
+	}
+	return host
+}
+
+var mirrorPrefixes = map[string]bool{"www": true, "en": true, "m": true, "mobile": true}
 
 func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path string, cfg ProbeConfig) ProbeResult {
 	result := ProbeResult{Route: route}
