@@ -93,7 +93,8 @@
       "Bash(sudo security *)",
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
-      "Bash(chmod -R 777:*)"
+      "Bash(chmod -R 777:*)",
+      "Read(**/secrets/*.raw.yaml)"
     ]
   },
   "sandbox": {
