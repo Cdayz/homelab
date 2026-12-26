@@ -1,0 +1,230 @@
+package autovpn
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+type Evidence struct {
+	At     time.Time `json:"at"`
+	IP     string    `json:"ip"`
+	Direct Outcome   `json:"direct"`
+	VLESS  Outcome   `json:"vless"`
+}
+
+type DomainState struct {
+	Name        string    `json:"name"`
+	Evidence    []Evidence `json:"evidence"`
+	Tier        int       `json:"tier"`
+	RuleExpires time.Time `json:"rule_expires,omitempty"`
+	CleanDirect []time.Time `json:"clean_direct,omitempty"`
+	LastProbe   time.Time `json:"last_probe,omitempty"`
+}
+
+type StateFile struct {
+	Domains   map[string]*DomainState `json:"domains"`
+	Paused    bool                    `json:"paused"`
+	UpdatedAt time.Time               `json:"updated_at"`
+}
+
+type PolicyConfig struct {
+	TierDurations  []time.Duration
+	EvidenceCap    int
+	RemovalSpacing time.Duration
+	MaxRules       int
+}
+
+func DefaultPolicyConfig() PolicyConfig {
+	return PolicyConfig{
+		TierDurations:  []time.Duration{30 * time.Minute, 6 * time.Hour, 24 * time.Hour},
+		EvidenceCap:    8,
+		RemovalSpacing: 5 * time.Minute,
+		MaxRules:       64,
+	}
+}
+
+func LoadState(path string) (*StateFile, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read state: %w", err)
+	}
+	var state StateFile
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return nil, fmt.Errorf("parse state %s: %w", path, err)
+	}
+	if state.Domains == nil {
+		state.Domains = make(map[string]*DomainState)
+	}
+	return &state, nil
+}
+
+func (s *StateFile) Save(path string) error {
+	s.UpdatedAt = time.Now()
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode state: %w", err)
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".state-*")
+	if err != nil {
+		return fmt.Errorf("create temp state: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		os.Remove(tmpPath)
+		return fmt.Errorf("write temp state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("close temp state: %w", err)
+	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("chmod state: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("rename state: %w", err)
+	}
+	return nil
+}
+
+func (s *StateFile) Domain(name string) *DomainState {
+	domain, ok := s.Domains[name]
+	if !ok {
+		domain = &DomainState{Name: name}
+		s.Domains[name] = domain
+	}
+	return domain
+}
+
+// ActiveRules lists domains whose temporary rule is still valid at now.
+func (s *StateFile) ActiveRules(now time.Time) []string {
+	var names []string
+	for name, domain := range s.Domains {
+		if domain.RuleExpires.After(now) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// Expire drops rules whose validity ended and forgets domains with no
+// evidence left; it returns the domains whose rule set membership changed.
+func (s *StateFile) Expire(now time.Time) []string {
+	var changed []string
+	for name, domain := range s.Domains {
+		if !domain.RuleExpires.After(now) && !domain.RuleExpires.IsZero() {
+			domain.RuleExpires = time.Time{}
+			domain.Tier = 0
+			changed = append(changed, name)
+		}
+		if domain.RuleExpires.IsZero() && len(domain.Evidence) == 0 && domain.LastProbe.Before(now.Add(-7*24*time.Hour)) {
+			delete(s.Domains, name)
+		}
+	}
+	return changed
+}
+
+// AddEvidence records one direct/vless probe pair and promotes the domain
+// through the temporary-rule ladder. It reports whether a rule became active.
+func (s *StateFile) AddEvidence(name string, pair Evidence, policy PolicyConfig, now time.Time) (bool, error) {
+	domain := s.Domain(name)
+	domain.LastProbe = now
+	domain.Evidence = append(domain.Evidence, pair)
+	if len(domain.Evidence) > policy.EvidenceCap {
+		domain.Evidence = domain.Evidence[len(domain.Evidence)-policy.EvidenceCap:]
+	}
+
+	if !pair.Direct.DirectFailed() || pair.VLESS != OutcomeFullDownload {
+		return false, nil
+	}
+	failingPairs := 0
+	for _, ev := range domain.Evidence {
+		if ev.Direct.DirectFailed() && ev.VLESS == OutcomeFullDownload {
+			failingPairs++
+		}
+	}
+	if failingPairs < 2 {
+		return false, nil
+	}
+	// A clean run of exactly two independent pairs activates immediately;
+	// mixed evidence needs three failures out of the four most recent pairs.
+	recent := domain.Evidence
+	if len(recent) > 4 {
+		recent = recent[len(recent)-4:]
+	}
+	recentFails := 0
+	for _, ev := range recent {
+		if ev.Direct.DirectFailed() && ev.VLESS == OutcomeFullDownload {
+			recentFails++
+		}
+	}
+	cleanPairRun := failingPairs == 2 && len(recent) == 2
+	if recentFails < 3 && !cleanPairRun {
+		return false, nil
+	}
+	if domain.Tier == 0 {
+		if len(s.ActiveRules(now)) >= policy.MaxRules {
+			return false, fmt.Errorf("rule limit %d reached", policy.MaxRules)
+		}
+	}
+	domain.Tier++
+	if domain.Tier > len(policy.TierDurations) {
+		domain.Tier = len(policy.TierDurations)
+	}
+	domain.RuleExpires = now.Add(policy.TierDurations[domain.Tier-1])
+	return true, nil
+}
+
+// NoteCleanDirect records a successful direct probe against an active rule;
+// two successes spaced RemovalSpacing apart retire the rule. A failed direct
+// probe (ResetCleanDirect) restarts the count.
+func (s *StateFile) NoteCleanDirect(name string, at time.Time, policy PolicyConfig) bool {
+	domain, ok := s.Domains[name]
+	if !ok || !domain.RuleExpires.After(at) {
+		return false
+	}
+	if len(domain.CleanDirect) > 0 && at.Sub(domain.CleanDirect[0]) >= policy.RemovalSpacing {
+		domain.RuleExpires = time.Time{}
+		domain.Tier = 0
+		domain.CleanDirect = nil
+		return true
+	}
+	if len(domain.CleanDirect) == 0 {
+		domain.CleanDirect = []time.Time{at}
+	}
+	return false
+}
+
+func (s *StateFile) ResetCleanDirect(name string) {
+	if domain, ok := s.Domains[name]; ok {
+		domain.CleanDirect = nil
+	}
+}
+
+// Forget drops all knowledge of a domain.
+func (s *StateFile) Forget(name string) bool {
+	if _, ok := s.Domains[name]; !ok {
+		return false
+	}
+	delete(s.Domains, name)
+	return true
+}
+
+// Rollback clears every automatic rule and its evidence.
+func (s *StateFile) Rollback() {
+	for name, domain := range s.Domains {
+		domain.RuleExpires = time.Time{}
+		domain.Tier = 0
+		domain.Evidence = nil
+		domain.CleanDirect = nil
+		if domain.LastProbe.IsZero() {
+			delete(s.Domains, name)
+		}
+	}
+}

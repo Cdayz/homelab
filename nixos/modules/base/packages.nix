@@ -14,6 +14,7 @@
     go-task
     fish
     jq
+    ripgrep
     dnsutils
   ];
   programs.fish.enable = true;

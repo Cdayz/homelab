@@ -1,0 +1,284 @@
+package autovpn
+
+import (
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func testConn(id string, host, ip string, download int64) ConnSnapshot {
+	conn := ConnSnapshot{ID: id, Download: download}
+	conn.Metadata.Network = "tcp"
+	conn.Metadata.Inbound = "tun/tun-in"
+	conn.Metadata.DestinationIP = ip
+	conn.Metadata.DestinationPort = "443"
+	conn.Metadata.Host = host
+	conn.Chains = []string{"direct"}
+	return conn
+}
+
+func TestDiffReportsOpenedAndClosed(t *testing.T) {
+	now := time.Now()
+	prev := map[string]ConnSnapshot{}
+	cur := map[string]ConnSnapshot{
+		"a": testConn("a", "stalled.example", "1.2.3.4", 100),
+	}
+	events := Diff(prev, cur, now)
+	require.Len(t, events, 1)
+	require.Equal(t, EventOpened, events[0].Kind)
+
+	events = Diff(cur, map[string]ConnSnapshot{}, now)
+	require.Len(t, events, 1)
+	require.Equal(t, EventClosed, events[0].Kind)
+}
+
+func TestDiffReportsProgressAsUpdated(t *testing.T) {
+	now := time.Now()
+	prev := map[string]ConnSnapshot{"a": testConn("a", "x.example", "1.2.3.4", 100)}
+	cur := map[string]ConnSnapshot{"a": testConn("a", "x.example", "1.2.3.4", 500)}
+	events := Diff(prev, cur, now)
+	require.Len(t, events, 1)
+	require.Equal(t, EventUpdated, events[0].Kind)
+	require.EqualValues(t, 400, events[0].DownDelta)
+}
+
+func detector() *Detector {
+	cfg := DefaultDetectorConfig()
+	cfg.StallWindow = 4 * time.Second
+	return NewDetector(cfg)
+}
+
+func TestDetectorFlagsBodyStall(t *testing.T) {
+	d := detector()
+	t0 := time.Now()
+
+	opened := Event{Kind: EventOpened, Conn: testConn("a", "stalled.example", "1.2.3.4", 0)}
+	progress := Event{Kind: EventUpdated, Conn: testConn("a", "stalled.example", "1.2.3.4", 18000), DownDelta: 18000}
+	stillOpen := Diff(map[string]ConnSnapshot{"a": testConn("a", "stalled.example", "1.2.3.4", 18000)},
+		map[string]ConnSnapshot{"a": testConn("a", "stalled.example", "1.2.3.4", 18000)}, t0.Add(6*time.Second))
+	require.Empty(t, stillOpen)
+
+	closed := Diff(map[string]ConnSnapshot{"a": testConn("a", "stalled.example", "1.2.3.4", 18000)},
+		map[string]ConnSnapshot{}, t0.Add(6*time.Second))
+	closed[0].Lifetime = 6 * time.Second
+
+	found := d.Detect([]Event{opened}, t0)
+	require.Empty(t, found)
+	found = d.Detect([]Event{progress}, t0.Add(time.Second))
+	require.Empty(t, found)
+	found = d.Detect([]Event{}, t0.Add(2*time.Second))
+	require.Empty(t, found)
+	found = d.Detect(closed, t0.Add(6*time.Second))
+	require.Len(t, found, 1)
+	require.Equal(t, ReasonBodyStall, found[0].Reason)
+	require.Equal(t, "stalled.example", found[0].Host)
+	require.EqualValues(t, 18000, found[0].DownloadBytes)
+}
+
+func TestDetectorFlagsTCPTimeout(t *testing.T) {
+	d := detector()
+	t0 := time.Now()
+	closed := Diff(map[string]ConnSnapshot{"a": testConn("a", "dark.example", "1.2.3.4", 0)},
+		map[string]ConnSnapshot{}, t0)
+	closed[0].Lifetime = 5 * time.Second
+	found := d.Detect([]Event{Event{Kind: EventOpened, Conn: testConn("a", "dark.example", "1.2.3.4", 0)}}, t0)
+	require.Empty(t, found)
+	found = d.Detect(closed, t0.Add(5*time.Second))
+	require.Len(t, found, 1)
+	require.Equal(t, ReasonTCPTimeout, found[0].Reason)
+}
+
+func TestDetectorIgnoresHealthyTransfers(t *testing.T) {
+	d := detector()
+	t0 := time.Now()
+	closed := Diff(map[string]ConnSnapshot{"a": testConn("a", "big.example", "1.2.3.4", 0)},
+		map[string]ConnSnapshot{}, t0)
+	closed[0].Conn.Download = 10 * 1024 * 1024
+	closed[0].Lifetime = time.Hour
+	found := d.Detect([]Event{Event{Kind: EventOpened, Conn: testConn("a", "big.example", "1.2.3.4", 0)}}, t0)
+	require.Empty(t, found)
+	found = d.Detect(closed, t0.Add(time.Hour))
+	require.Empty(t, found)
+}
+
+func TestDetectorIgnoresVLESSAndHostless(t *testing.T) {
+	d := detector()
+	t0 := time.Now()
+	vpn := testConn("a", "x.example", "1.2.3.4", 0)
+	vpn.Chains = []string{"via-vpn"}
+	hostless := testConn("b", "", "1.2.3.5", 0)
+	for _, conn := range []ConnSnapshot{vpn, hostless} {
+		closed := Diff(map[string]ConnSnapshot{conn.ID: conn}, map[string]ConnSnapshot{}, t0)
+		closed[0].Lifetime = 30 * time.Second
+		found := d.Detect([]Event{Event{Kind: EventOpened, Conn: conn}}, t0)
+		require.Empty(t, found)
+		found = d.Detect(closed, t0.Add(time.Second))
+		require.Empty(t, found)
+	}
+}
+
+func TestDetectorRetryPattern(t *testing.T) {
+	d := detector()
+	t0 := time.Now()
+	first := Diff(map[string]ConnSnapshot{"a": testConn("a", "flaky.example", "1.2.3.4", 1000)},
+		map[string]ConnSnapshot{}, t0)
+	first[0].Lifetime = time.Second
+	second := Diff(map[string]ConnSnapshot{"b": testConn("b", "flaky.example", "1.2.3.4", 1200)},
+		map[string]ConnSnapshot{}, t0.Add(5*time.Second))
+	second[0].Lifetime = time.Second
+
+	found := d.Detect([]Event{Event{Kind: EventOpened, Conn: testConn("a", "flaky.example", "1.2.3.4", 0)}}, t0)
+	found = append(found, d.Detect(first, t0.Add(time.Second))...)
+	require.Empty(t, found)
+	found = append(found, d.Detect([]Event{Event{Kind: EventOpened, Conn: testConn("b", "flaky.example", "1.2.3.4", 0)}}, t0.Add(5*time.Second))...)
+	found = append(found, d.Detect(second, t0.Add(6*time.Second))...)
+	require.Len(t, found, 1)
+	require.Equal(t, ReasonRetryPattern, found[0].Reason)
+}
+
+func TestDetectorHostCooldown(t *testing.T) {
+	d := detector()
+	t0 := time.Now()
+	closed := Diff(map[string]ConnSnapshot{"a": testConn("a", "x.example", "1.2.3.4", 0)},
+		map[string]ConnSnapshot{}, t0)
+	closed[0].Lifetime = 5 * time.Second
+	_ = d.Detect([]Event{Event{Kind: EventOpened, Conn: testConn("a", "x.example", "1.2.3.4", 0)}}, t0)
+	found := d.Detect(closed, t0.Add(5*time.Second))
+	require.Len(t, found, 1)
+
+	closed2 := Diff(map[string]ConnSnapshot{"b": testConn("b", "x.example", "1.2.3.4", 0)},
+		map[string]ConnSnapshot{}, t0.Add(30*time.Second))
+	closed2[0].Lifetime = 5 * time.Second
+	_ = d.Detect([]Event{Event{Kind: EventOpened, Conn: testConn("b", "x.example", "1.2.3.4", 0)}}, t0.Add(30*time.Second))
+	found = d.Detect(closed2, t0.Add(35*time.Second))
+	require.Empty(t, found, "second candidate within cooldown suppressed")
+}
+
+func TestPublicIPsFiltering(t *testing.T) {
+	public := netip.MustParseAddr("93.184.216.34")
+	cgnat := netip.MustParseAddr("100.100.1.1")
+	private := netip.MustParseAddr("192.168.1.10")
+	bench := netip.MustParseAddr("198.18.0.5")
+	got := PublicIPs([]netip.Addr{public, cgnat, private, bench, private}, []netip.Addr{public})
+	require.Empty(t, got, "forbidden list removes even public addresses")
+
+	got = PublicIPs([]netip.Addr{public, cgnat, private, bench}, nil)
+	require.Equal(t, []netip.Addr{public}, got)
+}
+
+func TestStateLadder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	t0 := time.Now()
+
+	failing := Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}
+	activated, err := state.AddEvidence("x.example", failing, policy, t0)
+	require.NoError(t, err)
+	require.False(t, activated, "one pair is not enough")
+
+	activated, err = state.AddEvidence("x.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.5", Direct: OutcomeTCPTimeout, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, activated)
+	require.Equal(t, 1, state.Domain("x.example").Tier)
+	require.True(t, state.Domain("x.example").RuleExpires.After(t0))
+
+	activated, err = state.AddEvidence("x.example", Evidence{At: t0.Add(2 * time.Minute), IP: "1.2.3.4", Direct: OutcomeDialFail, VLESS: OutcomeFullDownload}, policy, t0.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.True(t, activated)
+	require.Equal(t, 2, state.Domain("x.example").Tier)
+
+	require.NoError(t, state.Save(path))
+	loaded, err := LoadState(path)
+	require.NoError(t, err)
+	require.Len(t, loaded.ActiveRules(t0.Add(3*time.Minute)), 1)
+}
+
+func TestStateMixedEvidenceBar(t *testing.T) {
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	t0 := time.Now()
+
+	// w.example: two failing pairs out of four stay below the 3-of-4 bar.
+	_, err := state.AddEvidence("w.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0)
+	require.NoError(t, err)
+	_, err = state.AddEvidence("w.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.4", Direct: OutcomeFullDownload, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
+	require.NoError(t, err)
+	_, err = state.AddEvidence("w.example", Evidence{At: t0.Add(2 * time.Minute), IP: "1.2.3.4", Direct: OutcomeFullDownload, VLESS: OutcomeFullDownload}, policy, t0.Add(2*time.Minute))
+	require.NoError(t, err)
+	_, err = state.AddEvidence("w.example", Evidence{At: t0.Add(3 * time.Minute), IP: "1.2.3.4", Direct: OutcomeTLSError, VLESS: OutcomeFullDownload}, policy, t0.Add(3*time.Minute))
+	require.NoError(t, err)
+	require.Empty(t, state.ActiveRules(t0.Add(4*time.Minute)), "2-of-4 failing pairs stay below the bar")
+
+	// y.example: three failures in the last four pairs cross the bar.
+	_, err = state.AddEvidence("y.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0)
+	require.NoError(t, err)
+	_, err = state.AddEvidence("y.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.4", Direct: OutcomeFullDownload, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
+	require.NoError(t, err)
+	_, err = state.AddEvidence("y.example", Evidence{At: t0.Add(2 * time.Minute), IP: "1.2.3.4", Direct: OutcomeTLSError, VLESS: OutcomeFullDownload}, policy, t0.Add(2*time.Minute))
+	require.NoError(t, err)
+	_, err = state.AddEvidence("y.example", Evidence{At: t0.Add(3 * time.Minute), IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0.Add(3*time.Minute))
+	require.NoError(t, err)
+	require.Len(t, state.ActiveRules(t0.Add(4*time.Minute)), 1, "3-of-4 failing pairs activate")
+}
+
+func TestStateCleanDirectRemoval(t *testing.T) {
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	t0 := time.Now()
+	_, err := state.AddEvidence("z.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0)
+	require.NoError(t, err)
+	_, err = state.AddEvidence("z.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.5", Direct: OutcomeTCPTimeout, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.Len(t, state.ActiveRules(t0.Add(2*time.Minute)), 1)
+
+	require.False(t, state.NoteCleanDirect("z.example", t0.Add(10*time.Minute), policy), "first clean check keeps the rule")
+	require.False(t, state.NoteCleanDirect("z.example", t0.Add(13*time.Minute), policy), "checks closer than 5 minutes do not count")
+	require.True(t, state.NoteCleanDirect("z.example", t0.Add(16*time.Minute), policy), "second spaced check removes the rule")
+	require.Empty(t, state.ActiveRules(t0.Add(17*time.Minute)))
+}
+
+func TestRuleSetsWriteSeedAndIdempotence(t *testing.T) {
+	dir := t.TempDir()
+
+	require.NoError(t, SeedRuleSets(dir))
+	empty, err := os.ReadFile(filepath.Join(dir, "autovpn-route.json"))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"version":3,"rules":[]}`, string(empty))
+
+	changed, err := WriteRuleSets(dir, []string{"a.example", "b.example"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	content, err := os.ReadFile(filepath.Join(dir, "autovpn-route.json"))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"version":3,"rules":[{"domain":["a.example","b.example"]}]}`, string(content))
+
+	require.NoError(t, SeedRuleSets(dir), "seeding must not touch existing files")
+	content, err = os.ReadFile(filepath.Join(dir, "autovpn-route.json"))
+	require.NoError(t, err)
+	require.Contains(t, string(content), "a.example")
+
+	changed, err = WriteRuleSets(dir, []string{"a.example", "b.example"})
+	require.NoError(t, err)
+	require.False(t, changed, "identical content is not rewritten")
+}
+
+func TestStateExpire(t *testing.T) {
+	state := &StateFile{Domains: make(map[string]*DomainState)}
+	policy := DefaultPolicyConfig()
+	t0 := time.Now()
+	_, err := state.AddEvidence("gone.example", Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}, policy, t0)
+	require.NoError(t, err)
+	_, err = state.AddEvidence("gone.example", Evidence{At: t0.Add(time.Minute), IP: "1.2.3.5", Direct: OutcomeTCPTimeout, VLESS: OutcomeFullDownload}, policy, t0.Add(time.Minute))
+	require.NoError(t, err)
+	require.Len(t, state.ActiveRules(t0.Add(2 * time.Minute)), 1)
+
+	changed := state.Expire(t0.Add(31 * time.Minute))
+	require.Contains(t, changed, "gone.example")
+	require.Empty(t, state.ActiveRules(t0.Add(32 * time.Minute)))
+}
