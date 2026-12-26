@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cdayz/agents-setup/main/agentctl.rules.schema.json",
+  "rules": [
+    {
+      "id": "ssh-nucbox-mutation",
+      "tools": ["Bash"],
+      "command_regex": "\\bssh\\s+.*\\b(?:nucbox|nikita@192\\.168\\.2\\.1)\\b.*(?:nixos-rebuild\\s+(?:switch|boot|test)|systemctl\\s+(?:restart|try-restart|stop|start|kill|reload|enable|disable|mask|unmask|isolate|set-default)|\\b(?:reboot|shutdown|poweroff|halt)\\b|nft\\s+(?:-f\\s|flush|add|delete|insert|replace)|ip\\s+(?:rule|route|addr|link|set)\\s+(?:add|del|delete|replace|flush)|\\brm\\s+(?:-[a-zA-Z-]+\\s+)*/(?:etc|run|nix|var|boot)\\b|\\b(?:mv|cp)\\s+\\S+\\s+/(?:etc|run|nix|var|boot)\\b|>\\s*/(?:etc|run|nix|var|boot)\\b|\\btee\\s+(?:-a\\s+)?/(?:etc|run|nix|var|boot)\\b|sed\\s+(?:-[a-zA-Z]+\\s+)*-i\\b.*\\s/(?:etc|run|nix|var|boot)\\b|\\bsops\\b|\\bnix\\s+copy\\b)",
+      "decision": "deny",
+      "reason": "Мутация на nucbox через ssh заблокирована: изменения хоста делаются только через правки в этом репо, деплой выполняет пользователь сам. Чтение (journalctl, cat, ss, ip, curl на 127.0.0.1, записи в /tmp) разрешено — переформулируй как чтение или попроси пользователя выполнить команду."
+    },
+    {
+      "id": "no-privilege-escalation",
+      "tools": ["Bash"],
+      "command_regex": "\\b(?:sudo|doas)\\b",
+      "command_not_regex": "\\bssh\\s+.*\\b(?:nucbox|nikita@192\\.168\\.2\\.1)\\b",
+      "decision": "deny",
+      "reason": "Privilege escalation is blocked. Tell the user which privileged command to run themselves."
+    }
+  ]
+}
