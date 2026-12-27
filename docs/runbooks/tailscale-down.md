@@ -9,4 +9,5 @@ sudo systemctl restart tailscaled                # переподключитс�
 ```
 
 Если умер сам sing-box - tailscaled отвалится следом, чинить сплит
-(split-vpn-bypass.md и no-internet-pppoe.md), потом tailscaled.
+([трафик мимо туннеля](split-vpn-bypass.md) или
+[интернета нет](no-internet-pppoe.md)), потом tailscaled.

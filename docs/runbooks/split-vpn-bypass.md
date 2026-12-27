@@ -30,3 +30,7 @@ sudo systemctl restart split-vpn split-vpn-guard
 reload, вылечено в `307891e` (`ManageForeignRoutes=false` в networkd.conf).
 Если раскололось снова - начинать с `systemd-analyze cat-config
 systemd/network/networkd.conf`.
+
+Смежные: рестарт не помог, ppp0 мёртв - [интернета нет
+совсем](no-internet-pppoe.md), туннель жив а DNS нет -
+[DNS сломан](dns-broken.md).

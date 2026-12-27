@@ -26,3 +26,12 @@ ip route show table 2022                        # default via 172.19.0.2 dev spl
   [../split-vpn.md](../split-vpn.md)
 - мониторинг - `nixos/modules/services/monitoring/`,
   [../monitoring.md](../monitoring.md)
+
+Дальше по симптому:
+
+- [трафик мимо туннеля, сайты недоступны](split-vpn-bypass.md)
+- [интернета нет совсем](no-internet-pppoe.md)
+- [LAN за Кинетиком отвалился](lan-offline.md)
+- [DNS сломан](dns-broken.md)
+- [tailscale не коннектится](tailscale-down.md)
+- [шпаргалка команд](toolbox.md)

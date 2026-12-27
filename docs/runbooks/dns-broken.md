@@ -12,3 +12,6 @@ sudo iptables -t nat -S PREROUTING | rg "dport 53"
 
 Если прямой dig отвечает, а через sing-box нет - копать DNS-конфиг sing-box
 (`make-singbox`, domains.json) и его кэш.
+
+Оба dig'а молчат и трафика в туннеле нет - сначала [трафик мимо
+туннеля](split-vpn-bypass.md).

@@ -13,3 +13,6 @@ ping -c 3 77.88.8.8                              # через ppp0, если о�
 `persist maxfail 0 holdoff 10` - pppd сам долбится вечно. Если авторизация
 валилась - логин/пароль в `net/ppp-login` / `net/ppp-password`
 (secrets/nucbox.raw.yaml, смена через `task sops:encrypt`).
+
+ppp0 поднялся, но часть сайтов недоступна - [трафик мимо
+туннеля](split-vpn-bypass.md).
