@@ -8,7 +8,7 @@ let
     IncomingInterface = interface;
     To = "${server}/32";
     IPProtocol = "icmp";
-  }) [ "lo" lan ]) [ "1.1.1.1" "8.8.8.8" "192.168.2.2" ] ++ [
+  }) [ "lo" lan ]) [ "1.1.1.1" "8.8.8.8" ] ++ [
     {
       IncomingInterface = "lo";
       User = "blackbox-exporter";
