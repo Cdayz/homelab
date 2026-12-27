@@ -22,7 +22,7 @@ type fakePinger struct {
 	delay time.Duration
 }
 
-func (f *fakePinger) Resolve(ip net.IP, timeout time.Duration) (net.HardwareAddr, time.Duration, error) {
+func (f *fakePinger) Resolve(_ net.IP, _ time.Duration) (net.HardwareAddr, time.Duration, error) {
 	f.calls.Add(1)
 	if f.err != nil {
 		return nil, 0, f.err
