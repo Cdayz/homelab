@@ -3,27 +3,25 @@ name: ci
 on:
   push:
     branches: [master]
+    paths-ignore:
+      - 'nixos/tools/cmd/**'
+      - 'nixos/tools/internal/**'
+      - 'nixos/tools/vendor/**'
+      - 'nixos/tools/go.mod'
+      - 'nixos/tools/go.sum'
+      - '.golangci.yml'
+      - '.github/workflows/ci-tools.yml'
   pull_request:
+    paths-ignore:
+      - 'nixos/tools/cmd/**'
+      - 'nixos/tools/internal/**'
+      - 'nixos/tools/vendor/**'
+      - 'nixos/tools/go.mod'
+      - 'nixos/tools/go.sum'
+      - '.golangci.yml'
+      - '.github/workflows/ci-tools.yml'
 
 jobs:
-  tools:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: nixos/tools
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: nixos/tools/go.mod
-          cache-dependency-path: nixos/tools/go.sum
-      - run: go test ./...
-      - run: go vet ./...
-      - uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.16.0
-          working-directory: nixos/tools
-
   nix:
     runs-on: ubuntu-latest
     steps:
