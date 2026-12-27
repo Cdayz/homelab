@@ -150,6 +150,13 @@ in
         interval = "1s";
       })
       (mkProbe {
+        job = "blackbox-icmp-keenetic";
+        module = "icmp_wan";
+        target = "192.168.2.2";
+        path = "lan";
+        interval = "1s";
+      })
+      (mkProbe {
         job = "blackbox-http-tunnel";
         module = "http_via_tunnel";
         target = "https://cache.nixos.org/nix-cache-info";
