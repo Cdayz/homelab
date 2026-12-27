@@ -16,6 +16,14 @@
     jq
     ripgrep
     dnsutils
+    tcpdump
+    conntrack-tools
+    nftables
+    mtr
+    traceroute
+    socat
+    lsof
+    ethtool
   ];
   programs.fish.enable = true;
 

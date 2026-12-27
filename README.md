@@ -33,6 +33,7 @@ Infrastructure-as-a-Code конфигурация домашней лабора�
 | [docs/split-autovpn.md](./docs/split-autovpn.md) | динамический обход ТСПУ |
 | [docs/split-autovpn-plan.md](./docs/split-autovpn-plan.md) | дизайн и бенч-обоснование autovpn |
 | [docs/monitoring.md](./docs/monitoring.md) | Grafana, пробы, дашборды, логи |
+| [docs/runbooks/](./docs/runbooks/) | SRE-ранбуки: диагностика шлюза без агента |
 | [docs/latency-check.md](./docs/latency-check.md) | замер задержки домашней сети |
 
 ## Быстрый старт

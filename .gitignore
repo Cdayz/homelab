@@ -5,3 +5,4 @@ nomad/render
 .venv
 *.py[cod]
 __pycache__
+.claude/worktrees/
