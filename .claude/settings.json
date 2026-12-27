@@ -1,5 +1,52 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "~/.local/bin/agentctl guard secrets",
+            "timeout": 30,
+            "type": "command"
+          }
+        ],
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit"
+      },
+      {
+        "hooks": [
+          {
+            "command": "~/.local/bin/agentctl guard redact",
+            "timeout": 30,
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|Read|Grep|Glob|Task"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "~/.local/bin/agentctl hook pretool-use",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|Grep|Edit|Write|MultiEdit|NotebookEdit"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "~/.local/bin/agentctl setup --quiet",
+            "timeout": 10,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
   "permissions": {
     "allow": [
       "Read",
@@ -98,70 +145,44 @@
     ]
   },
   "sandbox": {
-    "enabled": true,
     "autoAllowBashIfSandboxed": true,
+    "enabled": true,
+    "excludedCommands": ["git push *"],
     "filesystem": {
       "allowRead": [
         "~/go/pkg/mod",
-        "~/Library/Caches/go-build",
-        "~/Library/Caches/uv",
         "~/.local/share/uv",
-        "~/.cache/pre-commit",
-        "~/.cache/prek"
+        "~/Library/Caches",
+        "~/.cache",
+        "~/go/bin",
+        "~/.config/gh"
       ],
       "allowWrite": [
         "~/go/pkg/mod",
-        "~/Library/Caches/go-build",
         "~/.cache",
-        "~/Library/Caches/uv",
         "~/.local/share/uv",
-        "~/.cache/pre-commit",
-        "~/.cache/prek"
+        "~/Library/Caches"
       ]
     },
     "network": {
-      "allowLocalBinding": true,
       "allowAllUnixSockets": false,
+      "allowLocalBinding": true,
       "allowedDomains": [
         "pypi.org",
         "files.pythonhosted.org",
         "astral.sh",
         "github.com",
         "codeload.github.com",
-        "objects.githubusercontent.com"
+        "objects.githubusercontent.com",
+        "proxy.golang.org",
+        "sum.golang.org"
       ]
     }
   },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash|Grep|Edit|Write|MultiEdit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.local/bin/agentctl hook pretool-use",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.local/bin/agentctl guard secrets",
-            "timeout": 30
-          }
-        ]
-      }
-    ]
-  },
   "statusLine": {
-    "type": "command",
     "command": "~/.local/bin/agentctl statusline",
     "padding": 0,
-    "refreshInterval": 10
+    "refreshInterval": 10,
+    "type": "command"
   }
 }
