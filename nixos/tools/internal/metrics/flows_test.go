@@ -106,8 +106,8 @@ func TestReadSingboxEndpointsRequiresClashAPI(t *testing.T) {
 // split-metrics starts before split-vpn wrote the config: a failed resolve
 // must skip the scrape, not kill the exporter, and retry on the next scrape.
 func TestCollectorWithoutConfigEmitsNothingAndKeepsRetry(t *testing.T) {
-	clash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"memory": 12345, "connections": []}`))
+	clash := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"memory": 12345, "connections": []}`))
 	}))
 	defer clash.Close()
 
