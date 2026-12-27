@@ -141,6 +141,44 @@ func (s *StateFile) Expire(now time.Time) []string {
 	return changed
 }
 
+// activationReady reports whether the domain's evidence crosses the rule
+// activation bar: two clean failing pairs, or three failures among the four
+// most recent.
+func (d *DomainState) activationReady() bool {
+	failingPairs := 0
+	for _, ev := range d.Evidence {
+		if ev.Direct.DirectFailed() && ev.VLESS == OutcomeFullDownload {
+			failingPairs++
+		}
+	}
+	if failingPairs < 2 {
+		return false
+	}
+	recent := d.Evidence
+	if len(recent) > 4 {
+		recent = recent[len(recent)-4:]
+	}
+	recentFails := 0
+	for _, ev := range recent {
+		if ev.Direct.DirectFailed() && ev.VLESS == OutcomeFullDownload {
+			recentFails++
+		}
+	}
+	return recentFails >= 3 || failingPairs == 2 && len(recent) == 2
+}
+
+// RuleCandidates counts domains whose evidence qualifies for a rule right
+// now; in observe mode this is exactly what the rule sets would contain.
+func (s *StateFile) RuleCandidates() int {
+	count := 0
+	for _, domain := range s.Domains {
+		if domain.activationReady() {
+			count++
+		}
+	}
+	return count
+}
+
 // AddEvidence records one direct/vless probe pair and promotes the domain
 // through the temporary-rule ladder. It reports whether a rule became active.
 func (s *StateFile) AddEvidence(name string, pair Evidence, policy PolicyConfig, now time.Time) (bool, error) {
@@ -154,29 +192,7 @@ func (s *StateFile) AddEvidence(name string, pair Evidence, policy PolicyConfig,
 	if !pair.Direct.DirectFailed() || pair.VLESS != OutcomeFullDownload {
 		return false, nil
 	}
-	failingPairs := 0
-	for _, ev := range domain.Evidence {
-		if ev.Direct.DirectFailed() && ev.VLESS == OutcomeFullDownload {
-			failingPairs++
-		}
-	}
-	if failingPairs < 2 {
-		return false, nil
-	}
-	// A clean run of exactly two independent pairs activates immediately;
-	// mixed evidence needs three failures out of the four most recent pairs.
-	recent := domain.Evidence
-	if len(recent) > 4 {
-		recent = recent[len(recent)-4:]
-	}
-	recentFails := 0
-	for _, ev := range recent {
-		if ev.Direct.DirectFailed() && ev.VLESS == OutcomeFullDownload {
-			recentFails++
-		}
-	}
-	cleanPairRun := failingPairs == 2 && len(recent) == 2
-	if recentFails < 3 && !cleanPairRun {
+	if !domain.activationReady() {
 		return false, nil
 	}
 	if domain.Tier == 0 {

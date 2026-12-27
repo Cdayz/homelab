@@ -7,6 +7,7 @@ import (
 
 type Metrics struct {
 	RulesActive    prometheus.Gauge
+	RuleCandidates prometheus.Gauge
 	RulesPaused    prometheus.Gauge
 	Observe        prometheus.Gauge
 	Candidates     *prometheus.CounterVec
@@ -22,6 +23,9 @@ func NewMetrics() *Metrics {
 	return &Metrics{
 		RulesActive: promauto.NewGauge(prometheus.GaugeOpts{
 			Name: "split_autovpn_rules_active", Help: "domains currently routed via VPN by auto rules",
+		}),
+		RuleCandidates: promauto.NewGauge(prometheus.GaugeOpts{
+			Name: "split_autovpn_rule_candidates", Help: "domains whose evidence qualifies for a rule right now",
 		}),
 		RulesPaused: promauto.NewGauge(prometheus.GaugeOpts{
 			Name: "split_autovpn_paused", Help: "1 when automatic rule changes are paused",

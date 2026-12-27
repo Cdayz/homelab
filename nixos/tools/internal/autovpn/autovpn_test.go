@@ -455,6 +455,25 @@ func TestExpireClearsCleanDirectForFreshRule(t *testing.T) {
 	require.True(t, state.NoteCleanDirect("x.example", t0.Add(71*time.Minute), policy), "second spaced check removes the rule")
 }
 
+func TestRuleCandidatesCountsActivationReadyDomains(t *testing.T) {
+	t0 := time.Now()
+	failing := func() Evidence {
+		return Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeBodyStall, VLESS: OutcomeFullDownload}
+	}
+	clean := func() Evidence {
+		return Evidence{At: t0, IP: "1.2.3.4", Direct: OutcomeFullDownload, VLESS: OutcomeFullDownload}
+	}
+	state := &StateFile{Domains: map[string]*DomainState{
+		"ready.example":    {Name: "ready.example", Evidence: []Evidence{failing(), failing()}},
+		"streak.example":   {Name: "streak.example", Evidence: []Evidence{failing(), failing(), failing(), failing()}},
+		"mixed.example":    {Name: "mixed.example", Evidence: []Evidence{failing(), failing(), failing(), failing()}},
+		"approach.example": {Name: "approach.example", Evidence: []Evidence{failing(), clean()}},
+		"noise.example":    {Name: "noise.example", Evidence: []Evidence{clean(), clean()}},
+	}}
+
+	require.Equal(t, 3, state.RuleCandidates(), "two clean pairs, a 4-fail streak and 3-of-4 qualify; one fail and clean noise do not")
+}
+
 func TestProbeMetricsCarryRouteLabels(t *testing.T) {
 	service := &Service{metrics: NewMetrics()}
 	started := time.Now()
