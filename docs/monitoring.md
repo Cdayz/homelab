@@ -16,11 +16,12 @@ Cloudflare-хостов (LE для ts.net-сертификата) с прова�
 ## Дашборд nucbox network
 
 На [nucbox network](https://nucbox.saiga-darter.ts.net/d/nucbox-network)
-сразу под статусами находятся четыре ряда графиков.
+сразу под статусами находятся пять рядов графиков.
 
 | Ряд | Что измеряется |
 | --- | --- |
 | WAN | ICMP 1.1.1.1 и 8.8.8.8 каждую секунду, TCP 1.0.0.1:443 каждые 5 с. За 5 минут сравниваем долю успешных проб, доступность экспортера и p99 успешных проб. |
+| LAN | ARP-проба до WAN Кинетика (192.168.2.2) каждую секунду из link-probe.service: доля успешных за 5 минут и RTT ответа. Keenetic не отвечает на ICMP на WAN, поэтому линк меряется ARP'ом; провал = глухота сегмента eno1-Keenetic при живом carrier. |
 | TUN и VLESS | Каждые 15 с HTTPS к github.com (direct) и cache.nixos.org/nix-cache-info (VLESS), без переходов по редиректам. STUN Binding к stun.cloudflare.com:3478 идёт через локальный UDP-вход sing-box и VLESS. |
 | DNS | A github.com напрямую к 77.88.8.8 и через два локальных UDP-входа sing-box. Cold отключает кэш sing-box, warm измеряет второй запрос после прогрева. У самого резолвера запись может оставаться в кэше. |
 | Host | Очереди qdisc из node_exporter, потери интерфейсов, softnet, TCP retransmits, переполнения UDP, softirq и CPU всей cgroup split-vpn. |

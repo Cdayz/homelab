@@ -172,10 +172,32 @@
     },
     {
       "type": "timeseries",
+      "title": "LAN · link up (ARP)",
+      "description": "ARP-проба соседа 192.168.2.2 каждую секунду (link-probe.service). Keenetic не отвечает на ICMP на WAN, поэтому линк меряется ARP'ом. Провал = глухота сегмента eno1-Keenetic: carrier при этом стоит, в логах nucbox пусто.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 0, "y": 16, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "avg_over_time(link_probe_up[5m])", "legendFormat": "{{interface}} → {{target}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "LAN · ARP RTT",
+      "description": "Задержка ARP-ответа Keenetic. Растёт перед потерей линка и на восстановлении.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": {"x": 8, "y": 16, "w": 8, "h": 8},
+      "targets": [
+        {"expr": "link_probe_rtt_seconds", "legendFormat": "{{interface}} → {{target}}", "refId": "A"}
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "min": 0 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
       "title": "TUN · CONNECT",
       "description": "GitHub через direct и cache.nixos.org через VLESS. TCP connect завершается на gVisor. Время TLS включает ожидание удалённой стороны.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 0, "y": 16, "w": 8, "h": 8},
+      "gridPos": {"x": 0, "y": 24, "w": 8, "h": 8},
       "targets": [
         {"expr": "probe_http_duration_seconds{phase=\"connect\",probe_path=~\"tun-.*\"} and on(job,instance) (probe_success == 1) and on() (node_network_up{device=\"split-vpn\"} == 1)", "legendFormat": "{{probe_path}}", "refId": "A"}
       ],
@@ -186,7 +208,7 @@
       "title": "TUN · TLS",
       "description": "GitHub через direct и cache.nixos.org через VLESS. TCP connect завершается на gVisor. Время TLS включает ожидание удалённой стороны.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 8, "y": 16, "w": 8, "h": 8},
+      "gridPos": {"x": 8, "y": 24, "w": 8, "h": 8},
       "targets": [
         {"expr": "probe_http_duration_seconds{phase=\"tls\",probe_path=~\"tun-.*\"} and on(job,instance) (probe_success == 1) and on() (node_network_up{device=\"split-vpn\"} == 1)", "legendFormat": "{{probe_path}}", "refId": "A"}
       ],
@@ -197,7 +219,7 @@
       "title": "VLESS · UDP RTT",
       "description": "Один STUN Binding к stun.cloudflare.com через локальный вход sing-box. Включает установку пути через VLESS.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 16, "y": 16, "w": 8, "h": 8},
+      "gridPos": {"x": 16, "y": 24, "w": 8, "h": 8},
       "targets": [
         {"expr": "probe_duration_seconds{probe_path=\"udp-vless\"} and on(job,instance) (probe_success == 1)", "legendFormat": "STUN", "refId": "A"},
         {"expr": "probe_duration_seconds{probe_path=\"udp-game\"} and on(job,instance) (probe_success == 1)", "legendFormat": "STUN game", "refId": "B"}
@@ -209,7 +231,7 @@
       "title": "DNS · upstream / cold / warm",
       "description": "A github.com. Cold отключает кэш sing-box. Warm измеряет второй запрос после прогрева. У самого резолвера есть собственный кэш.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 0, "y": 24, "w": 8, "h": 8},
+      "gridPos": {"x": 0, "y": 32, "w": 8, "h": 8},
       "targets": [
         {"expr": "probe_duration_seconds{probe_path=~\"dns-.*\"} and on(job,instance) (probe_success == 1)", "legendFormat": "{{probe_path}}", "refId": "A"}
       ],
@@ -220,7 +242,7 @@
       "title": "TUN / DNS / UDP · probe success (5m)",
       "description": "Доля успешных ответов. При остановке TUN HTTPS может выйти через обычный маршрут.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 8, "y": 24, "w": 8, "h": 8},
+      "gridPos": {"x": 8, "y": 32, "w": 8, "h": 8},
       "targets": [
         {"expr": "avg_over_time(probe_success{probe_path=~\"tun-.*|dns-.*|udp-.*\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
       ],
@@ -231,7 +253,7 @@
       "title": "TUN / DNS / UDP · scrape up (5m)",
       "description": "Доступность обработчиков blackbox и split-metrics.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 16, "y": 24, "w": 8, "h": 8},
+      "gridPos": {"x": 16, "y": 32, "w": 8, "h": 8},
       "targets": [
         {"expr": "avg_over_time(up{probe_path=~\"tun-.*|dns-.*|udp-.*\"}[5m])", "legendFormat": "{{probe_path}}", "refId": "A"}
       ],
@@ -242,7 +264,7 @@
       "title": "Host · qdisc",
       "description": "Пакеты в очереди и байты backlog на момент опроса. Короткие пики могут пропадать между опросами.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 0, "y": 32, "w": 8, "h": 8},
+      "gridPos": {"x": 0, "y": 40, "w": 8, "h": 8},
       "targets": [
         {"expr": "node_qdisc_current_queue_length{device=~\"eno1|enp3s0|split-vpn|ppp0\"}", "legendFormat": "packets {{device}}", "refId": "A"},
         {"expr": "node_qdisc_backlog{device=~\"eno1|enp3s0|split-vpn|ppp0\"}", "legendFormat": "bytes {{device}}", "refId": "B"}
@@ -254,7 +276,7 @@
       "title": "Host · drops / retransmits",
       "description": "События в секунду. Счётчики разных уровней могут пересекаться.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 8, "y": 32, "w": 8, "h": 8},
+      "gridPos": {"x": 8, "y": 40, "w": 8, "h": 8},
       "targets": [
         {"expr": "rate(node_qdisc_drops_total{device=~\"eno1|enp3s0|split-vpn|ppp0\"}[2m])", "legendFormat": "qdisc {{device}}", "refId": "A"},
         {"expr": "rate(node_qdisc_requeues_total{device=~\"eno1|enp3s0|split-vpn|ppp0\"}[2m])", "legendFormat": "requeue {{device}}", "refId": "B"},
@@ -271,7 +293,7 @@
       "title": "Host · CPU",
       "description": "100% = одно логическое ядро. Cgroup split-vpn включает кратковременные процессы запуска.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": {"x": 16, "y": 32, "w": 8, "h": 8},
+      "gridPos": {"x": 16, "y": 40, "w": 8, "h": 8},
       "targets": [
         {"expr": "rate(split_vpn_cpu_seconds_total[2m])", "legendFormat": "sing-box unit", "refId": "A"},
         {"expr": "sum(rate(node_cpu_seconds_total{mode=\"softirq\"}[2m]))", "legendFormat": "softirq total", "refId": "B"}
@@ -282,7 +304,7 @@
       "type": "timeseries",
       "title": "Probe success",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 40 },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 48 },
       "targets": [{ "expr": "probe_success{probe_path!=\"\"}", "legendFormat": "{{job}}", "refId": "A" }],
       "fieldConfig": { "defaults": { "min": 0, "max": 1, "custom": { "drawStyle": "stepAfter", "fillOpacity": 10 } }, "overrides": [] }
     },
@@ -290,7 +312,7 @@
       "type": "timeseries",
       "title": "Probe duration",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 40 },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 48 },
       "targets": [{ "expr": "probe_duration_seconds{probe_path!=\"\"}", "legendFormat": "{{job}}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
     },
@@ -299,7 +321,7 @@
       "title": "Interface traffic",
       "description": "ppp0 = WAN, eno1 = LAN-сегмент, split-vpn = tun sing-box, tailscale0 = tailnet.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 40 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 48 },
       "targets": [
         { "expr": "rate(node_network_receive_bytes_total{device=~\"ppp0|eno1|tailscale0|split-vpn\"}[5m])", "legendFormat": "rx {{device}}", "refId": "A" },
         { "expr": "rate(node_network_transmit_bytes_total{device=~\"ppp0|eno1|tailscale0|split-vpn\"}[5m])", "legendFormat": "tx {{device}}", "refId": "B" }
@@ -311,7 +333,7 @@
       "title": "Unit restarts (10m window)",
       "description": "Любая активность split-vpn / ruleset / pppd / tailscaled.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 48 },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 56 },
       "targets": [
         {
           "expr": "changes(node_systemd_unit_state{name=~\"split-vpn.service|split-vpn-ruleset.service|pppd-isp.service|tailscaled.service\",state=\"activating\"}[10m])",
@@ -325,14 +347,14 @@
       "title": "VLESS · повторные передачи TCP в секунду",
       "description": "Счётчики активных сокетов сбрасываются при переподключении. Короткие соединения между опросами могут быть пропущены.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 16, "x": 0, "y": 65 },
+      "gridPos": { "h": 8, "w": 16, "x": 0, "y": 73 },
       "targets": [{ "expr": "rate(split_vpn_tcp_retransmissions_total[2m])", "legendFormat": "{{tunnel}}", "refId": "A" }]
     },
     {
       "type": "timeseries",
       "title": "VLESS · активные TCP-соединения",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 65 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 73 },
       "targets": [{ "expr": "split_vpn_tcp_connections", "legendFormat": "{{tunnel}}", "refId": "A" }]
     },
     {
@@ -340,7 +362,7 @@
       "title": "split-vpn logs",
       "description": "sing-box, генерация ruleset, строка 'antizapret: N domains' в 04:40.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 56 },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 64 },
       "targets": [{ "expr": "{unit=~\"split-vpn.service|split-vpn-ruleset.service\"}", "refId": "A" }]
     },
     {
@@ -348,7 +370,7 @@
       "title": "pppd / tailscale logs",
       "description": "LCP-фейлы, PPPoE-дропы, tailscale-connectivity.",
       "datasource": { "type": "loki", "uid": "loki" },
-      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 56 },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 64 },
       "targets": [{ "expr": "{unit=~\"pppd-isp.service|tailscaled.service\"}", "refId": "A" }]
     },
     {
@@ -356,7 +378,7 @@
       "title": "sing-box · UDP flows by outbound",
       "description": "Активные UDP-потоки из clash API. direct-riot — потоки к Riot Direct (Валорант), game-vpn — фортнайт. Пропадание и пересоздание потока = смерть маппинга, а не потеря пакетов в сети.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 74 },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 82 },
       "targets": [{ "expr": "singbox_udp_flows", "legendFormat": "{{outbound}}", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] }
     },
@@ -365,7 +387,7 @@
       "title": "sing-box · UDP flow bytes/s",
       "description": "Сумма per-flow счётчиков активных потоков. Встал счётчик при живом потоке = путь замер, сетевой канал ни при чём.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 74 },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 82 },
       "targets": [
         { "expr": "rate(singbox_udp_flow_bytes{direction=\"upload\"}[2m])", "legendFormat": "up {{outbound}}", "refId": "A" },
         { "expr": "rate(singbox_udp_flow_bytes{direction=\"download\"}[2m])", "legendFormat": "down {{outbound}}", "refId": "B" }
@@ -377,7 +399,7 @@
       "title": "sing-box · goroutines",
       "description": "Из debug HTTP sing-box (/debug/memory). Резкий рост = всплеск работы или утечка горутин.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 74 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 82 },
       "targets": [{ "expr": "singbox_goroutines", "legendFormat": "goroutines", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] }
     },
@@ -386,7 +408,7 @@
       "title": "sing-box · process CPU",
       "description": "CPU процесса sing-box из process-exporter. 100% = одно ядро.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 82 },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 90 },
       "targets": [{ "expr": "rate(namedprocess_namegroup_cpu_seconds_total{groupname=\"sing-box\"}[2m])", "legendFormat": "cpu", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0 }, "overrides": [] }
     },
@@ -395,7 +417,7 @@
       "title": "sing-box · RSS",
       "description": "Резидентная память процесса sing-box. Медленный вечный рост при ровном трафике = утечка.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 82 },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 90 },
       "targets": [{ "expr": "namedprocess_namegroup_memory_bytes{groupname=\"sing-box\",memtype=\"resident\"}", "legendFormat": "rss", "refId": "A" }],
       "fieldConfig": { "defaults": { "unit": "bytes", "min": 0 }, "overrides": [] }
     },
@@ -404,7 +426,7 @@
       "title": "sing-box · fds / threads",
       "description": "Открытые файловые дескрипторы и треды процесса.",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 82 },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 90 },
       "targets": [
         { "expr": "namedprocess_namegroup_open_fds{groupname=\"sing-box\"}", "legendFormat": "fds", "refId": "A" },
         { "expr": "namedprocess_namegroup_threads{groupname=\"sing-box\"}", "legendFormat": "threads", "refId": "B" }
