@@ -111,6 +111,19 @@ in
         listenAddress = "127.0.0.1";
         configFile = blackboxModules;
       };
+      process = {
+        enable = true;
+        port = 9256;
+        listenAddress = "127.0.0.1";
+        settings = {
+          process_names = [
+            {
+              name = "sing-box";
+              comm = [ "sing-box" ];
+            }
+          ];
+        };
+      };
     };
 
     scrapeConfigs = [
@@ -120,6 +133,7 @@ in
       { job_name = "loki"; static_configs = [{ targets = [ "127.0.0.1:3100" ]; }]; }
       { job_name = "split-metrics"; static_configs = [{ targets = [ "127.0.0.1:9117" ]; }]; }
       { job_name = "split-autovpn"; static_configs = [{ targets = [ "127.0.0.1:9118" ]; }]; }
+      { job_name = "sing-box-process"; static_configs = [{ targets = [ "127.0.0.1:9256" ]; }]; }
       { job_name = "alloy"; static_configs = [{ targets = [ "127.0.0.1:12345" ]; }]; }
       (mkProbe {
         job = "blackbox-icmp-cloudflare";

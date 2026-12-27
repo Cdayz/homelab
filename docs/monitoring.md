@@ -24,6 +24,7 @@ Cloudflare-хостов (LE для ts.net-сертификата) с прова�
 | TUN и VLESS | Каждые 15 с HTTPS к github.com (direct) и cache.nixos.org/nix-cache-info (VLESS), без переходов по редиректам. STUN Binding к stun.cloudflare.com:3478 идёт через локальный UDP-вход sing-box и VLESS. |
 | DNS | A github.com напрямую к 77.88.8.8 и через два локальных UDP-входа sing-box. Cold отключает кэш sing-box, warm измеряет второй запрос после прогрева. У самого резолвера запись может оставаться в кэше. |
 | Host | Очереди qdisc из node_exporter, потери интерфейсов, softnet, TCP retransmits, переполнения UDP, softirq и CPU всей cgroup split-vpn. |
+| Sing-box internals | Из clash API: активные UDP-потоки по outbound (direct-riot = Валорант, game-vpn = фортнайт), сумма per-flow байтов. Из debug HTTP: горутины. Из process-exporter: CPU, RSS, fds, треды процесса sing-box. |
 
 При `up=0` Prometheus не получил результат, при `up=1` и `probe_success=0`
 сама проверка провалилась. В периоды без успешных проб p99 отсутствует.
@@ -52,8 +53,18 @@ sudo -u blackbox-exporter ip route get 77.88.8.8 ipproto udp dport 53
 
 - `split-vpn-metrics` — Go-экспортер (`nixos/tools`, 127.0.0.1:9117):
   возраст последнего успешного обновления и число доменов и подсетей,
-  рестарты sing-box, exit последнего ruleset-прогона; собирается на каждый
-  скрейп прометея
+  рестарты sing-box, exit последнего ruleset-прогона; плюс опрос clash API
+  sing-box (`singbox_udp_flows`, `singbox_udp_flow_bytes`,
+  `singbox_udp_flow_age_seconds_max`, `singbox_tcp_flows`,
+  `singbox_memory_bytes` — потоки классифицируются по outbound, адреса
+  пиров в лейблы не попадают) и debug HTTP sing-box
+  (`singbox_goroutines`, включается `experimental.debug.listen` на
+  loopback — сервер без авторизации, поэтому только 127.0.0.1); собирается
+  на каждый скрейп прометея
+- `process-exporter` (127.0.0.1:9256): CPU, RSS, fds и треды процесса
+  sing-box (`namedprocess_namegroup_*{groupname="sing-box"}`)
+- goroutines-профили и остальное — руками через `/debug/pprof/` на
+  nucbox (только с самого хоста)
 - логи: alloy читает journal → Loki (7д), в дашборде панели по
   split-vpn/ruleset/pppd/tailscaled
 - дашборды provision'ятся из репы: `dashboards/nucbox-network.json` (свой) +

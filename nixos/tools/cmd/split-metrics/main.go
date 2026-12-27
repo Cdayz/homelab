@@ -23,12 +23,14 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 
 	listen := flag.String("listen", "127.0.0.1:9117", "listen address")
+	configPath := flag.String("config", "/run/split-vpn/config.json", "sing-box config with clash_api endpoint")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
 	prometheus.MustRegister(metrics.TCPCollector{})
+	prometheus.MustRegister(metrics.NewClashFlowCollector(*configPath))
 	exporter := metrics.New(
 		"/var/lib/split-vpn/last-success",
 		"split-vpn-ruleset.service",
