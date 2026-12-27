@@ -26,7 +26,7 @@ in
       PrivateTmp = true;
       AmbientCapabilities = [ "CAP_NET_RAW" ];
       CapabilityBoundingSet = [ "CAP_NET_RAW" ];
-      RestrictAddressFamilies = [ "AF_PACKET" "AF_INET" "AF_INET6" ];
+      RestrictAddressFamilies = [ "AF_PACKET" "AF_INET" "AF_INET6" "AF_NETLINK" ];
     };
   };
 }
