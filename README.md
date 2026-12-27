@@ -35,6 +35,7 @@ Infrastructure-as-a-Code конфигурация домашней лабора�
 | [docs/monitoring.md](./docs/monitoring.md) | Grafana, пробы, дашборды, логи |
 | [docs/runbooks/](./docs/runbooks/) | SRE-ранбуки: диагностика шлюза без агента |
 | [docs/latency-check.md](./docs/latency-check.md) | замер задержки домашней сети |
+| [Расследования](./docs/investigations/) | [Зависания Valorant на dell-pc и Killer Network Service](./docs/investigations/2026-12-28-valorant-killer.md) |
 
 ## Быстрый старт
 
