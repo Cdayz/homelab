@@ -243,7 +243,18 @@ func build(domains Domains, vlessURI, clashAPISecret string, legacy bool) ([]byt
 	}
 
 	// Skip sniffing for match ports, keeping private destinations local.
-	match := routeRule{SourceIPCIDR: []string{"192.168.2.2/32"}, Network: "udp", Port: []uint16{22222}, PortRange: []string{"9000:9099", "15000:15099"}, Outbound: "game-vpn"}
+	const (
+		fortniteGamePorts   = "9000:9199"
+		fortniteBeaconPorts = "15000:15199"
+	)
+
+	match := routeRule{
+		SourceIPCIDR: []string{"192.168.2.2/32"},
+		Network:      "udp",
+		Port:         []uint16{22222},
+		PortRange:    []string{fortniteGamePorts, fortniteBeaconPorts},
+		Outbound:     game.Tag,
+	}
 	localMatch := match
 	localMatch.IPIsPrivate = boolPtr(true)
 	localMatch.Outbound = "direct"

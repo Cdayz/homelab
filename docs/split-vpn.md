@@ -11,9 +11,12 @@
   antizapret rule-set + openai-домены → `via-vpn`; остальное → direct;
   github всегда direct (иначе чинилка VPN зависит от VPN)
 - TCP/UDP домашней сети по умолчанию попадает в TUN через policy routing.
-  Пакеты от Keenetic на игровые порты UDP 22222, 9000–9099 и
-  15000–15099 обрабатываются до sniffing. Частные адреса идут напрямую,
+  Пакеты от Keenetic на игровые порты UDP 22222, 9000–9199 и
+  15000–15199 обрабатываются до sniffing. Частные адреса идут напрямую,
   остальные через game-vpn. Это правило охватывает все устройства за NAT.
+  При подборе матча Fortnite 28.12.2026 запросы к UDP 15115 ушли через
+  direct и завершились по тайм-ауту. При повторении сверить порт из
+  `FortniteGame.log` с выходом sing-box по ID потока в `journalctl -u split-vpn`.
   VPN DNS использует отдельный выход dns-transport на тот же сервер VLESS.
   В Grafana сравниваем STUN по udp-game и udp-vless, а dns-vpn проверяет
   DoH через VPN без кеша

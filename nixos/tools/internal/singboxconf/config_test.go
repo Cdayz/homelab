@@ -127,6 +127,7 @@ func TestBuildRoutesDomains(t *testing.T) {
 		Route struct {
 			Rules []struct {
 				Action       string
+				SourceIPCIDR []string `json:"source_ip_cidr"`
 				Private      bool     `json:"ip_is_private"`
 				Network      string   `json:"network"`
 				Port         []int    `json:"port"`
@@ -150,9 +151,12 @@ func TestBuildRoutesDomains(t *testing.T) {
 	require.Equal(t, "sniff", parsed.Route.Rules[7].Action)
 	fortnite := parsed.Route.Rules[6]
 	require.Equal(t, "game-vpn", fortnite.Outbound)
+	require.Equal(t, []string{"192.168.2.2/32"}, fortnite.SourceIPCIDR)
+	require.False(t, fortnite.Private)
 	require.Equal(t, "udp", fortnite.Network, "fortnite rule is udp")
 	require.Equal(t, []int{22222}, fortnite.Port)
-	require.Equal(t, []string{"9000:9099", "15000:15099"}, fortnite.PortRange)
+	require.Equal(t, []string{"9000:9199", "15000:15199"}, fortnite.PortRange)
+	require.Equal(t, fortnite.PortRange, parsed.Route.Rules[5].PortRange)
 
 	tcpRule := parsed.Route.Rules[11]
 	require.Equal(t, []string{"epicgames.com"}, tcpRule.DomainSuffix, "vpn-tcp domains routed")
