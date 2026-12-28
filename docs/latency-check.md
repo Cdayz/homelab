@@ -8,7 +8,9 @@
 идут в split-vpn, контрольный ICMP — через ppp0.
 
 ```sh
+# При NAT Home источник 192.168.2.2, без NAT подставить IP клиента.
 ip route get 8.8.8.8 from 192.168.2.2 iif eno1 ipproto udp dport 443
+ip route get 8.8.8.8 from 192.168.1.10 iif eno1 ipproto udp dport 443
 ip route get 1.1.1.1 ipproto tcp dport 443
 ip route get 1.1.1.1 ipproto icmp
 ```

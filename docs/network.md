@@ -6,8 +6,13 @@
 провайдер (PPPoE) → enp3s0 [nucbox] eno1 → WAN[Кинетик] → LAN 192.168.1.0/24
 ```
 
-nucbox терминирует PPPoE и NAT-ит сегмент 192.168.2.0/24 до Кинетика.
-Домашняя сеть (DHCP, wifi) остаётся на Кинетике и не меняется.
+nucbox терминирует PPPoE. Между ним и Кинетиком остаётся транзитная
+сеть 192.168.2.0/24. Кинетик обслуживает Home 192.168.1.0/24 (DHCP, Wi-Fi,
+Mesh). При включённом NAT Home шлюз видит 192.168.2.2, при отключённом
+видит IP клиентов. Для ответов в Home в таблице main задан маршрут
+192.168.1.0/24 через 192.168.2.2 на eno1. MAC на этом участке принадлежит
+Кинетику. [Порядок перехода и отката](./runbooks/keenetic-routed.md).
+
 Сеть настраивается через systemd-networkd (`nixos/modules/network/`):
 
 - `enp3s0` — WAN-транспорт PPPoE: IP не нужен, линком управляет pppd
@@ -23,9 +28,10 @@ nucbox терминирует PPPoE и NAT-ит сегмент 192.168.2.0/24 д
   логин template'ом рендерится в опцию `user`, пара логин+пароль — в
   `/etc/ppp/{pap,chap}-secrets` (формат chap-secrets); при смене pppd
   перезапускается сам
-- NAT (`gateway.nix`): masquerade 192.168.2.0/24 → ppp0; клиентский DNS
+- NAT (`gateway.nix`): masquerade для обеих подсетей на ppp0. Клиентский DNS
   DNAT-ится на 77.88.8.8 (второй уровень доверия — см. split-vpn-guard);
-  MSS clamp на форварде (PPPoE MTU 1492)
+  MSS clamp на форварде (PPPoE MTU 1492). Для Home с ppp0 разрешён
+  только ответный и связанный трафик
 - ip_forward включён (нужен и tailscale exit node)
 - IPv6 выключен везде (`IPv6AcceptRA=false`, `noipv6` в pppd): v6-транзит
   до части CDN (Fastly) из РФ битый

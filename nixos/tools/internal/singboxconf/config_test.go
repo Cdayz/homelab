@@ -153,7 +153,8 @@ func TestBuildRoutesDomains(t *testing.T) {
 	require.Equal(t, "sniff", parsed.Route.Rules[7].Action)
 	fortnite := parsed.Route.Rules[6]
 	require.Equal(t, "game-vpn", fortnite.Outbound)
-	require.Equal(t, []string{"192.168.2.2/32"}, fortnite.SourceIPCIDR)
+	require.ElementsMatch(t, []string{"192.168.2.2/32", "192.168.1.0/24"}, fortnite.SourceIPCIDR)
+	require.Equal(t, fortnite.SourceIPCIDR, parsed.Route.Rules[5].SourceIPCIDR)
 	require.False(t, fortnite.Private)
 	require.Equal(t, "udp", fortnite.Network, "fortnite rule is udp")
 	require.Equal(t, []int{22222}, fortnite.Port)

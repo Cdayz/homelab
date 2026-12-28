@@ -2,7 +2,7 @@ version: '3'
 
 vars:
   NUCBOX_USER: nikita
-  NUCBOX_HOST: nucbox # ssh alias: 192.168.2.1 via Keenetic NAT, or tailnet IP (see README)
+  NUCBOX_HOST: nucbox # ssh alias: 192.168.2.1 via Keenetic, or tailnet IP (see README)
 
 tasks:
   sops:encrypt:
@@ -29,6 +29,44 @@ tasks:
           ./hosts/nucbox/hardware-configuration.nix \
           --target-host {{.NUCBOX_USER}}@{{.NUCBOX_HOST}} \
           --build-on remote
+
+  nucbox:check:keenetic:
+    silent: true
+    desc: Check nucbox routes and both Keenetic source modes (read only)
+    cmds:
+      - |
+        ssh -o ControlPath=none {{.NUCBOX_USER}}@{{.NUCBOX_HOST}} 'bash -se' <<'CHECK'
+        set -uo pipefail
+        trap 'echo "Failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+        echo "SSH peer: ${SSH_CONNECTION%% *}"
+        systemctl is-active --quiet split-vpn.service
+        systemctl is-active --quiet split-vpn-guard.service
+        ip -4 -j rule show | jq -e 'any(.[]; .iif=="eno1" and .priority==10000 and .action=="blackhole")' >/dev/null
+        for src in 192.168.2.2 192.168.1.10; do
+          for proto in tcp udp; do
+            ip -4 -j route get 77.88.8.8 from "$src" iif eno1 ipproto "$proto" dport 53 |
+              jq -e '.[0].dev=="split-vpn"' >/dev/null
+          done
+          ip -4 -j route get 18.170.201.15 from "$src" iif eno1 ipproto udp dport 15115 |
+            jq -e '.[0].dev=="split-vpn"' >/dev/null
+          ip -4 -j route get 1.1.1.1 from "$src" iif eno1 ipproto icmp |
+            jq -e '.[0].dev=="ppp0"' >/dev/null
+          echo "$src: DNS, game and ICMP routes OK"
+        done
+        sudo -n jq -e 'any(.route.rules[];
+          .outbound=="game-vpn" and .network=="udp" and
+          (.source_ip_cidr | contains(["192.168.2.2/32","192.168.1.0/24"])))' /run/split-vpn/config.json >/dev/null
+        sudo -n iptables -C FORWARD -i ppp0 -d 192.168.1.0/24 -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP
+        for net in 192.168.1.0/24 192.168.2.0/24; do
+          sudo -n iptables -t nat -C nixos-nat-post -s "$net" -o ppp0 -j MASQUERADE
+        done
+        for iface in split-vpn ppp0; do
+          ip -4 -j route get 192.168.1.10 from 1.1.1.1 iif "$iface" |
+            jq -e '.[0] | .dev=="eno1" and .gateway=="192.168.2.2"' >/dev/null
+        done
+        ip -4 -j route get 192.168.1.10 | jq -e '.[0] | .dev=="eno1" and .gateway=="192.168.2.2"' >/dev/null
+        echo 'nucbox ready. Check the source of a new LAN connection separately.'
+        CHECK
 
   nucbox:rebuild:
     desc: Deploy flake to nucbox (switch)

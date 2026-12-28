@@ -3,6 +3,9 @@
 let
   wan = "enp3s0"; # порт в сторону провайдера (транспорт для PPPoE)
   lan = "eno1"; # порт в сторону WAN-порта роутера
+  homeLAN = "192.168.1.0/24";
+  keeneticWAN = "192.168.2.2";
+
   # ICMP для диагностики с nucbox и из LAN. TCP и DNS только для экспортера.
   probeRules = lib.concatMap (server: map (interface: {
     IncomingInterface = interface;
@@ -38,6 +41,14 @@ in
     address = [ "192.168.2.1/24" ];
     networkConfig.LinkLocalAddressing = "no";
     linkConfig.RequiredForOnline = "routable";
+    # Обратный путь к клиентам Home при отключённом NAT Keenetic.
+    routes = [
+      {
+        Destination = homeLAN;
+        Gateway = keeneticWAN;
+      }
+    ];
+
     # После Tailscale (52xx), перед auto_route sing-box (9000+).
     routingPolicyRules = lib.imap0 (index: rule: rule // {
       Priority = 8000 + index;
@@ -45,13 +56,12 @@ in
     }) probeRules;
   };
 
-  # домашняя сеть за роутером (192.168.1.0/24 за NAT Кинетика) ходит через нас:
-  # masquerade для исключений из TUN и при остановке split-vpn
+  # Оба варианта для трафика мимо TUN, включая DNS при остановке split-vpn.
   networking.nat = {
     enable = true;
     externalInterface = "ppp0";
     internalInterfaces = [ lan ];
-    internalIPs = [ "192.168.2.0/24" ];
+    internalIPs = [ "192.168.2.0/24" homeLAN ];
   };
 
   # DNS самого бокса; форварднутый DNS домашних устройств перехватывает

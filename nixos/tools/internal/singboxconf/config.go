@@ -238,12 +238,14 @@ func build(domains splitconfig.Domains, vlessURI, clashAPISecret string, legacy 
 
 	// Skip sniffing for match ports, keeping private destinations local.
 	const (
+		keeneticWAN         = "192.168.2.2/32"
+		homeLAN             = "192.168.1.0/24"
 		fortniteGamePorts   = "9000:9199"
 		fortniteBeaconPorts = "15000:15199"
 	)
 
 	match := routeRule{
-		SourceIPCIDR: []string{"192.168.2.2/32"},
+		SourceIPCIDR: []string{keeneticWAN, homeLAN},
 		Network:      "udp",
 		Port:         []uint16{22222},
 		PortRange:    []string{fortniteGamePorts, fortniteBeaconPorts},
