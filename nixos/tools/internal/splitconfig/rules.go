@@ -1,4 +1,4 @@
-package autovpn
+package splitconfig
 
 import (
 	"encoding/json"

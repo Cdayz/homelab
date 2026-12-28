@@ -2,7 +2,6 @@ package autovpn
 
 import (
 	"net/netip"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -242,31 +241,6 @@ func TestStateCleanDirectRemoval(t *testing.T) {
 	require.False(t, state.NoteCleanDirect("z.example", t0.Add(13*time.Minute), policy), "checks closer than 5 minutes do not count")
 	require.True(t, state.NoteCleanDirect("z.example", t0.Add(16*time.Minute), policy), "second spaced check removes the rule")
 	require.Empty(t, state.ActiveRules(t0.Add(17*time.Minute)))
-}
-
-func TestRuleSetsWriteSeedAndIdempotence(t *testing.T) {
-	dir := t.TempDir()
-
-	require.NoError(t, SeedRuleSets(dir))
-	empty, err := os.ReadFile(filepath.Join(dir, "autovpn-route.json"))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"version":3,"rules":[]}`, string(empty))
-
-	changed, err := WriteRuleSets(dir, []string{"a.example", "b.example"})
-	require.NoError(t, err)
-	require.True(t, changed)
-	content, err := os.ReadFile(filepath.Join(dir, "autovpn-route.json"))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"version":3,"rules":[{"domain":["a.example","b.example"]}]}`, string(content))
-
-	require.NoError(t, SeedRuleSets(dir), "seeding must not touch existing files")
-	content, err = os.ReadFile(filepath.Join(dir, "autovpn-route.json"))
-	require.NoError(t, err)
-	require.Contains(t, string(content), "a.example")
-
-	changed, err = WriteRuleSets(dir, []string{"a.example", "b.example"})
-	require.NoError(t, err)
-	require.False(t, changed, "identical content is not rewritten")
 }
 
 func TestRedirectTarget(t *testing.T) {

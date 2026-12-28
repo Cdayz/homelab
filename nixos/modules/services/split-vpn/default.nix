@@ -91,7 +91,6 @@ in
     description = "antizapret rule-set from antifilter.download";
     after = [ "network-online.target" "split-vpn.service" ];
     wants = [ "network-online.target" ];
-    wantedBy = [ "multi-user.target" ];
 
     path = [ pkgs.systemd ];
 
@@ -100,13 +99,14 @@ in
       StateDirectory = "split-vpn";
       ProtectSystem = "strict";
       ReadWritePaths = [ "/var/lib/split-vpn" ];
-      ExecStart = "${tools}/bin/ruleset /var/lib/split-vpn ${sing-box}/bin/sing-box";
+      ExecStart = "${tools.ruleset}/bin/ruleset /var/lib/split-vpn ${sing-box}/bin/sing-box";
     };
   };
 
   systemd.timers.split-vpn-ruleset = {
     description = "Daily antizapret rule-set refresh";
     timerConfig = {
+      OnBootSec = "1min";
       OnCalendar = "*-*-* 04:40:00";
       Persistent = true;
     };
@@ -162,8 +162,8 @@ in
       # Only a cold start without usable SRS needs a network fetch.
       TimeoutStartSec = "15min";
       ExecStartPre = [
-        "${tools}/bin/ruleset --bootstrap /var/lib/split-vpn ${sing-box}/bin/sing-box"
-        "${tools}/bin/make-singbox /run/split-vpn/config.json ${domainsFile} ${vlessUri} ${clashApiSecret} /var/lib/split-vpn"
+        "${tools.ruleset}/bin/ruleset --bootstrap /var/lib/split-vpn ${sing-box}/bin/sing-box"
+        "${tools.make-singbox}/bin/make-singbox /run/split-vpn/config.json ${domainsFile} ${vlessUri} ${clashApiSecret} /var/lib/split-vpn"
         "${sing-box}/bin/sing-box check -c /run/split-vpn/config.json"
       ];
       ExecStart = "${sing-box}/bin/sing-box run -c /run/split-vpn/config.json";

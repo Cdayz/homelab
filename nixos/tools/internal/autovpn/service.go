@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"homelab/nixos-tools/internal/splitconfig"
+
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
 )
@@ -285,7 +287,7 @@ func sameAddrSet(a, b []netip.Addr) bool {
 func (s *Service) syncRules() error {
 	names := s.state.ActiveRules(time.Now())
 	sort.Strings(names)
-	changed, err := WriteRuleSets(s.cfg.RuleSetDir, names)
+	changed, err := splitconfig.WriteRuleSets(s.cfg.RuleSetDir, names)
 	if err != nil {
 		return err
 	}

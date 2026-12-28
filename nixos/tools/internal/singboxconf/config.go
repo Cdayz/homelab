@@ -7,15 +7,9 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-)
 
-// Domains описывает domains.json: какие домены куда маршрутизируем.
-type Domains struct {
-	VPN           []string `json:"vpn"`
-	VPNTCP        []string `json:"vpn-tcp"`
-	ResolveDirect []string `json:"resolve-direct"`
-	Direct        []string `json:"direct"`
-}
+	"homelab/nixos-tools/internal/splitconfig"
+)
 
 type dnsServer struct {
 	Type   string `json:"type"`
@@ -178,16 +172,16 @@ type config struct {
 func boolPtr(v bool) *bool { return &v }
 
 // Build keeps IP prefixes out of DNS response filtering.
-func Build(domains Domains, vlessURI, clashAPISecret string) ([]byte, error) {
+func Build(domains splitconfig.Domains, vlessURI, clashAPISecret string) ([]byte, error) {
 	return build(domains, vlessURI, clashAPISecret, false)
 }
 
 // BuildLegacy keeps the old gateway usable if the first list refresh fails.
-func BuildLegacy(domains Domains, vlessURI, clashAPISecret string) ([]byte, error) {
+func BuildLegacy(domains splitconfig.Domains, vlessURI, clashAPISecret string) ([]byte, error) {
 	return build(domains, vlessURI, clashAPISecret, true)
 }
 
-func build(domains Domains, vlessURI, clashAPISecret string, legacy bool) ([]byte, error) {
+func build(domains splitconfig.Domains, vlessURI, clashAPISecret string, legacy bool) ([]byte, error) {
 	outbound, err := buildVlessOutbound(vlessURI)
 	if err != nil {
 		return nil, err

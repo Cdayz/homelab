@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"homelab/nixos-tools/internal/splitconfig"
+
 	"homelab/nixos-tools/internal/singboxconf"
 
 	"github.com/stretchr/testify/require"
@@ -13,8 +15,8 @@ const grpcURI = "vless://9e1c15f6-0be3-4c2f-9f0e-1e9b52f7af77@Node43.Example.RU:
 	"?type=grpc&security=reality&encryption=none&sni=node43.lmdscdn.ru&fp=firefox" +
 	"&pbk=PublicKeyBase64%3D&sid=27c145d02732ce77&alpn=h2&serviceName=livestreamcontent&flow=xtls-rprx-vision"
 
-func testDomains() singboxconf.Domains {
-	return singboxconf.Domains{
+func testDomains() splitconfig.Domains {
+	return splitconfig.Domains{
 		VPN:           []string{"openai.com"},
 		VPNTCP:        []string{"epicgames.com"},
 		ResolveDirect: []string{"github.com"},

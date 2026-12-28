@@ -17,7 +17,7 @@ in
       Type = "simple";
       User = "link-probe";
       Group = "link-probe";
-      ExecStart = "${tools}/bin/linkprobe -interface eno1 -target 192.168.2.2";
+      ExecStart = "${tools.linkprobe}/bin/linkprobe -interface eno1 -target 192.168.2.2";
       Restart = "always";
       RestartSec = "5";
       NoNewPrivileges = true;

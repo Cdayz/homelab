@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"homelab/nixos-tools/internal/autovpn"
-	"homelab/nixos-tools/internal/singboxconf"
+	"homelab/nixos-tools/internal/splitconfig"
 )
 
 func main() {
@@ -77,7 +77,7 @@ func watch(args []string) {
 			slog.Error("read domains file", "err", err)
 			os.Exit(1)
 		}
-		var domains singboxconf.Domains
+		var domains splitconfig.Domains
 		if err := json.Unmarshal(raw, &domains); err != nil {
 			slog.Error("parse domains file", "err", err)
 			os.Exit(1)

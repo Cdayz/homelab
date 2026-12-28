@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"os"
 
-	"homelab/nixos-tools/internal/autovpn"
 	"homelab/nixos-tools/internal/ruleset"
 	"homelab/nixos-tools/internal/singboxconf"
+	"homelab/nixos-tools/internal/splitconfig"
 )
 
 func main() {
@@ -24,7 +24,7 @@ func main() {
 		slog.Error("read domains", "err", err)
 		os.Exit(1)
 	}
-	var domains singboxconf.Domains
+	var domains splitconfig.Domains
 	if err := json.Unmarshal(domainsRaw, &domains); err != nil {
 		slog.Error("parse domains.json", "err", err)
 		os.Exit(1)
@@ -43,7 +43,7 @@ func main() {
 	}
 	stateDir := os.Args[5]
 
-	if err := autovpn.SeedRuleSets(stateDir); err != nil {
+	if err := splitconfig.SeedRuleSets(stateDir); err != nil {
 		slog.Error("seed autovpn rule-sets", "err", err)
 		os.Exit(1)
 	}

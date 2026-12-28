@@ -12,7 +12,7 @@ in
     environment.GODEBUG = "netedns0=0";
     serviceConfig = {
       Type = "simple";
-      ExecStart = "${tools}/bin/split-metrics";
+      ExecStart = "${tools.split-metrics}/bin/split-metrics";
       Restart = "always";
       RestartSec = "5";
       NoNewPrivileges = true;

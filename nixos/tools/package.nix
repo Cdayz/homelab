@@ -1,25 +1,43 @@
+{ buildGoModule, lib }:
+
+let
+  # buildGoModule tests cmd/<name> only. Internal tests run separately in ci-tools.
+  internalSources = lib.fileset.fileFilter (file: !lib.hasSuffix "_test.go" file.name) ./internal;
+
+  # Each unit references just its own executable. Keep unrelated sources out of its store path.
+  buildTool =
+    name: packages:
+    buildGoModule {
+      pname = "nucbox-${name}";
+      version = "1.0.0";
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions (
+          [
+            ./go.mod
+            ./go.sum
+            ./vendor
+            ./cmd/${name}
+          ]
+          ++ map (lib.fileset.intersection internalSources) packages
+        );
+      };
+      vendorHash = null;
+      subPackages = [ "cmd/${name}" ];
+    };
+in
 {
-  buildGoModule,
-}:
-
-buildGoModule {
-  pname = "nucbox-tools";
-  version = "1.0.0";
-
-  src = ./.;
-
-  vendorHash = null;
-
-  subPackages = [
-    "cmd/linkprobe"
-    "cmd/make-singbox"
-    "cmd/ruleset"
-    "cmd/secrets"
-    "cmd/split-autovpn"
-    "cmd/split-metrics"
+  linkprobe = buildTool "linkprobe" [ ./internal/linkprobe ];
+  make-singbox = buildTool "make-singbox" [
+    ./internal/ruleset
+    ./internal/singboxconf
+    ./internal/splitconfig
   ];
-
-  meta = {
-    description = "Nucbox helpers: sing-box config builder, antizapret rule-set updater, sops secrets sync, split-autovpn dynamic bypass, split-vpn metrics exporter, ARP link probe";
-  };
+  ruleset = buildTool "ruleset" [ ./internal/ruleset ];
+  secrets = buildTool "secrets" [ ];
+  split-autovpn = buildTool "split-autovpn" [
+    ./internal/autovpn
+    ./internal/splitconfig
+  ];
+  split-metrics = buildTool "split-metrics" [ ./internal/metrics ];
 }

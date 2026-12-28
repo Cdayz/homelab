@@ -38,7 +38,7 @@ in
         StateDirectory = "split-autovpn";
         RuntimeDirectory = "split-autovpn";
         ExecStart = ''
-          ${tools}/bin/split-autovpn watch \
+          ${tools.split-autovpn}/bin/split-autovpn watch \
             --clash-api 127.0.0.1:9120 \
             --clash-api-secret-file ${config.sops.secrets."vpn/clash-api-secret".path} \
             --domains-file ${domainsFile} \
