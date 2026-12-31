@@ -9,7 +9,7 @@
   связи задушил по data-пакетам через ~неделю
 - **sing-box** (tun `split-vpn` + `auto_route`): SNI-sniffing, DNS-хайджек;
   antizapret rule-set + openai-домены → `via-vpn`; остальное → direct;
-  github всегда direct (иначе чинилка VPN зависит от VPN)
+  github.com и raw.githubusercontent.com идут напрямую для обновления списков
 - TCP/UDP домашней сети по умолчанию попадает в TUN через policy routing.
   Пакеты от Keenetic на игровые порты UDP 22222, 9000–9199 и
   15000–15199 обрабатываются до sniffing. Частные адреса идут напрямую,
