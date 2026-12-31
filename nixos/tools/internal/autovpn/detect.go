@@ -2,6 +2,7 @@ package autovpn
 
 import (
 	"net/netip"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,7 @@ const (
 )
 
 type Candidate struct {
+	SourceIP      string
 	Host          string
 	IP            string
 	Reason        Reason
@@ -47,13 +49,13 @@ func DefaultDetectorConfig() DetectorConfig {
 }
 
 type progressPoint struct {
-	at    time.Time
-	bytes int64
+	opened, at time.Time
+	reported   bool
 }
 
 type hostClose struct {
-	host string
-	at   time.Time
+	host, client string
+	at           time.Time
 }
 
 type Detector struct {
@@ -78,7 +80,7 @@ func (d *Detector) watched(conn ConnSnapshot) bool {
 	if conn.Metadata.DestinationPort != "443" {
 		return false
 	}
-	if len(conn.Metadata.Inbound) == 0 || conn.Metadata.Inbound[:3] != "tun" {
+	if !strings.HasPrefix(conn.Metadata.Inbound, "tun") {
 		return false
 	}
 	if conn.Metadata.Host == "" {
@@ -95,12 +97,24 @@ func (d *Detector) Detect(events []Event, now time.Time) []Candidate {
 		if !d.watched(conn) {
 			continue
 		}
+		first := len(found)
 		switch ev.Kind {
 		case EventOpened:
-			d.track(conn.ID, progressPoint{at: now, bytes: conn.Download})
+			d.track(conn.ID, progressPoint{opened: now, at: now})
 		case EventUpdated:
+			last, ok := d.progress[conn.ID]
+			if !ok {
+				d.track(conn.ID, progressPoint{opened: now, at: now})
+				continue
+			}
 			if ev.DownDelta > 0 {
-				d.track(conn.ID, progressPoint{at: now, bytes: conn.Download})
+				last.at = now
+				last.reported = false
+				d.progress[conn.ID] = last
+			} else if candidate := d.classify(conn, last, now.Sub(last.opened), now); candidate != nil {
+				found = append(found, *candidate)
+				last.reported = true
+				d.progress[conn.ID] = last
 			}
 		case EventClosed:
 			last := d.progress[conn.ID]
@@ -109,7 +123,10 @@ func (d *Detector) Detect(events []Event, now time.Time) []Candidate {
 			if candidate != nil {
 				found = append(found, *candidate)
 			}
-			found = append(found, d.noteClose(conn.Metadata.Host, now)...)
+			found = append(found, d.noteClose(conn.Metadata.Host, conn.Metadata.SourceIP, now)...)
+		}
+		for i := range found[first:] {
+			found[first+i].SourceIP = conn.Metadata.SourceIP
 		}
 	}
 	d.prune(now)
@@ -118,7 +135,7 @@ func (d *Detector) Detect(events []Event, now time.Time) []Candidate {
 
 func (d *Detector) classify(conn ConnSnapshot, last progressPoint, lifetime time.Duration, now time.Time) *Candidate {
 	down := conn.Download
-	if down >= d.cfg.MaxEvidenceBytes || lifetime < d.cfg.MinStallLifetime {
+	if last.reported || down >= d.cfg.MaxEvidenceBytes || lifetime < d.cfg.MinStallLifetime {
 		return nil
 	}
 	var reason Reason
@@ -134,18 +151,18 @@ func (d *Detector) classify(conn ConnSnapshot, last progressPoint, lifetime time
 	return d.emit(conn.Metadata.Host, conn.Metadata.DestinationIP, reason, down, lifetime, now)
 }
 
-func (d *Detector) noteClose(host string, now time.Time) []Candidate {
+func (d *Detector) noteClose(host, client string, now time.Time) []Candidate {
 	keep := d.closes[:0]
 	for _, c := range d.closes {
 		if now.Sub(c.at) <= d.cfg.RetryWindow {
 			keep = append(keep, c)
 		}
 	}
-	d.closes = append(keep, hostClose{host: host, at: now})
+	d.closes = append(keep, hostClose{host: host, client: client, at: now})
 
 	var retries int
 	for _, c := range d.closes {
-		if c.host == host {
+		if c.host == host && c.client == client {
 			retries++
 		}
 	}

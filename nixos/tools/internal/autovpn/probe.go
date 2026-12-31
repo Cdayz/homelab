@@ -56,22 +56,27 @@ type ProbeResult struct {
 }
 
 type ProbeConfig struct {
-	DialTimeout  time.Duration
-	TLSTimeout   time.Duration
-	StallWindow  time.Duration
-	MaxBody      int64
-	UserAgent    string
-	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
-	ForbiddenIPs []netip.Addr
+	DialTimeout   time.Duration
+	TLSTimeout    time.Duration
+	HeaderTimeout time.Duration
+	TotalTimeout  time.Duration
+	StallWindow   time.Duration
+	MaxBody       int64
+	UserAgent     string
+	Resolve       func(ctx context.Context, host string) ([]netip.Addr, error)
+	ForbiddenIPs  []netip.Addr
 }
 
 func DefaultProbeConfig() ProbeConfig {
 	return ProbeConfig{
-		DialTimeout: 5 * time.Second,
-		TLSTimeout:  5 * time.Second,
-		StallWindow: 4 * time.Second,
-		MaxBody:     128 * 1024,
-		UserAgent:   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
+		DialTimeout:   5 * time.Second,
+		TLSTimeout:    5 * time.Second,
+		HeaderTimeout: 5 * time.Second,
+		TotalTimeout:  20 * time.Second,
+		StallWindow:   4 * time.Second,
+		MaxBody:       128 * 1024,
+		UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
+			"AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15",
 	}
 }
 
@@ -80,6 +85,8 @@ func DefaultProbeConfig() ProbeConfig {
 // same-site redirect (exact host or www crossover) is followed once to the
 // real page; cross-domain and plaintext targets are recorded, not followed.
 func Probe(ctx context.Context, route Route, proxyAddr, host, ip string, cfg ProbeConfig) ProbeResult {
+	ctx, cancel := context.WithTimeout(ctx, cfg.TotalTimeout)
+	defer cancel()
 	result := probeOnce(ctx, route, proxyAddr, host, ip, "/", cfg)
 	if result.Outcome != OutcomeRedirect || cfg.Resolve == nil {
 		return result
@@ -156,7 +163,24 @@ func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path strin
 		result.Detail = fmt.Sprintf("proxy dial: %v", err)
 		return result
 	}
-	defer proxyConn.Close()
+	var body io.ReadCloser
+	defer func() {
+		_ = proxyConn.Close()
+		if body != nil {
+			_ = body.Close()
+		}
+	}()
+	// Cancellation must also interrupt reads after the TLS handshake.
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		_ = proxyConn.Close()
+	})
+	defer func() {
+		if !stop() {
+			<-done
+		}
+	}()
 	reader := &bufferedConn{Conn: proxyConn, reader: bufio.NewReader(proxyConn)}
 
 	connectStart := time.Now()
@@ -174,13 +198,19 @@ func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path strin
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 	})
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
+	tlsCtx, cancel := context.WithTimeout(ctx, cfg.TLSTimeout)
+	defer cancel()
+	if err := tlsConn.HandshakeContext(tlsCtx); err != nil {
 		result.Outcome = OutcomeTLSError
 		result.Detail = fmt.Sprintf("tls: %v", err)
 		return result
 	}
 	result.TLS = time.Since(tlsStart)
-	defer tlsConn.Close()
+	if err := tlsConn.SetDeadline(time.Now().Add(cfg.HeaderTimeout)); err != nil {
+		result.Outcome = OutcomeProbeError
+		result.Detail = err.Error()
+		return result
+	}
 
 	request := fmt.Sprintf(
 		"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: text/html\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n",
@@ -197,7 +227,7 @@ func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path strin
 		result.Detail = fmt.Sprintf("read response: %v", err)
 		return result
 	}
-	defer response.Body.Close()
+	body = response.Body
 	result.Status = response.StatusCode
 	result.FirstByte = time.Since(tlsStart) - result.TLS
 
@@ -212,12 +242,12 @@ func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path strin
 		return result
 	}
 
-	bytes, stalled := readBody(tlsConn, responseReader, cfg)
+	bytes, stalled := readBody(tlsConn, response.Body, cfg)
 	result.Bytes = bytes
 	switch {
 	case stalled:
 		result.Outcome = OutcomeBodyStall
-	case bodyComplete(response, bytes):
+	case bodyComplete(response, bytes, cfg.MaxBody):
 		result.Outcome = OutcomeFullDownload
 	case bytes > 0:
 		result.Outcome = OutcomeBodyStall
@@ -229,22 +259,22 @@ func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path strin
 	return result
 }
 
-func bodyComplete(response *http.Response, read int64) bool {
-	if response.ContentLength <= 0 {
+func bodyComplete(response *http.Response, read, limit int64) bool {
+	if read >= limit {
 		return true
 	}
-	return read >= response.ContentLength
+	return read > 0 && (response.ContentLength < 0 || read >= response.ContentLength)
 }
 
 // readBody drains the response until EOF, the size cap or a no-progress
 // window; the deadline lives on the connection so an abandoned read can
 // never race with the next one.
-func readBody(conn net.Conn, reader *bufio.Reader, cfg ProbeConfig) (int64, bool) {
+func readBody(conn net.Conn, reader io.Reader, cfg ProbeConfig) (int64, bool) {
 	buffer := make([]byte, 16*1024)
 	var total int64
 	for total < cfg.MaxBody {
 		_ = conn.SetReadDeadline(time.Now().Add(cfg.StallWindow))
-		chunk, err := reader.Read(buffer)
+		chunk, err := reader.Read(buffer[:min(int64(len(buffer)), cfg.MaxBody-total)])
 		total += int64(chunk)
 		if total >= cfg.MaxBody {
 			return total, false
@@ -293,6 +323,5 @@ func connectTunnel(conn net.Conn, target string, timeout time.Duration) error {
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("proxy status %d", response.StatusCode)
 	}
-	_ = conn.SetDeadline(time.Time{})
-	return nil
+	return conn.SetDeadline(time.Time{})
 }

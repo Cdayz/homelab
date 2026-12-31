@@ -98,9 +98,9 @@ func Diff(prev, cur map[string]ConnSnapshot, now time.Time) []Event {
 			events = append(events, Event{Kind: EventOpened, Conn: conn})
 			continue
 		}
-		if before := prev[id]; conn.Download != before.Download {
-			events = append(events, Event{Kind: EventUpdated, Conn: conn, DownDelta: conn.Download - before.Download})
-		}
+		events = append(events, Event{
+			Kind: EventUpdated, Conn: conn, DownDelta: conn.Download - prev[id].Download,
+		})
 	}
 	for id, conn := range prev {
 		if _, ok := cur[id]; ok {

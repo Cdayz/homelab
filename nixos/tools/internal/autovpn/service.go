@@ -17,6 +17,7 @@ import (
 
 	"homelab/nixos-tools/internal/splitconfig"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"golang.org/x/sync/errgroup"
 )
@@ -53,6 +54,7 @@ type Service struct {
 	detector *Detector
 	metrics  *Metrics
 	queue    chan probeJob
+	pending  map[string]bool
 
 	mu    sync.Mutex
 	state *StateFile
@@ -72,8 +74,9 @@ func NewService(cfg Config, log *slog.Logger) (*Service, error) {
 		log:      log,
 		client:   NewClient(cfg.ClashAPIAddr, cfg.ClashAPISecret),
 		detector: NewDetector(cfg.Detector),
-		metrics:  NewMetrics(),
+		metrics:  newMetrics(prometheus.DefaultRegisterer),
 		queue:    make(chan probeJob, 32),
+		pending:  make(map[string]bool),
 		state:    state,
 		prev:     make(map[string]ConnSnapshot),
 	}, nil
@@ -83,12 +86,39 @@ func isNotExist(err error) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func (s *Service) Run(ctx context.Context) error {
-	if s.cfg.Observe {
-		s.metrics.Observe.Set(1)
+func (s *Service) reconcile() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.Expire(time.Now())
+	if purged := s.purgeExcluded(); len(purged) > 0 {
+		s.log.Info("purged excluded domains", "count", len(purged))
 	}
 	s.metrics.DomainsTracked.Set(float64(len(s.state.Domains)))
 	s.metrics.RuleCandidates.Set(float64(s.state.RuleCandidates()))
+	if err := s.state.Save(s.cfg.StatePath); err != nil {
+		return err
+	}
+	return s.syncRulesLocked()
+}
+
+func (s *Service) Run(ctx context.Context) error {
+	if err := s.reconcile(); err != nil {
+		return fmt.Errorf("initialize rules: %w", err)
+	}
+	if s.state.Paused {
+		s.metrics.RulesPaused.Set(1)
+	}
+	if s.cfg.Observe {
+		s.metrics.Observe.Set(1)
+	}
+	if !s.cfg.Observe && !s.state.Paused {
+		// Expired evidence triggers a fresh probe, never a blind promotion.
+		for host, domain := range s.state.Domains {
+			if domain.activationReady() {
+				s.enqueueProbe(probeJob{host: host})
+			}
+		}
+	}
 	group, ctx := errgroup.WithContext(ctx)
 	group.Go(func() error { return s.pollLoop(ctx) })
 	for range s.cfg.MaxConcurrentProbes {
@@ -122,35 +152,48 @@ func (s *Service) pollLoop(ctx context.Context) error {
 		candidates := s.detector.Detect(events, now)
 		for _, candidate := range candidates {
 			s.metrics.Candidates.WithLabelValues(string(candidate.Reason)).Inc()
-			s.log.Info("stall candidate", "host", candidate.Host, "reason", candidate.Reason,
+			s.log.Info("stall candidate", "client", candidate.SourceIP, "host", candidate.Host,
+				"reason", candidate.Reason,
 				"bytes", candidate.DownloadBytes, "lifetime", candidate.Lifetime)
-			s.enqueueProbe(candidate.Host, false)
+			s.enqueueProbe(probeJob{
+				host: candidate.Host, client: candidate.SourceIP, reason: candidate.Reason, ip: candidate.IP,
+			})
 		}
 	}
 }
 
 type probeJob struct {
-	host     string
-	priority bool
+	host, client, ip string
+	reason           Reason
+	priority         bool
 }
 
-func (s *Service) enqueueProbe(host string, priority bool) {
+func (job probeJob) matchesStall(ip string, direct, vless ProbeResult, cfg DetectorConfig) bool {
+	return job.reason == ReasonBodyStall && job.ip != "" && job.ip == ip &&
+		direct.Outcome == OutcomeBodyStall && direct.Bytes >= cfg.MinBodyBytes && direct.Bytes < cfg.MaxEvidenceBytes &&
+		vless.Outcome == OutcomeFullDownload && vless.Bytes > direct.Bytes
+}
+
+func (s *Service) enqueueProbe(job probeJob) {
+	host := job.host
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state.Paused {
+	if _, exists := s.pending[host]; s.state.Paused || exists {
 		return
 	}
 	now := time.Now()
 	if s.excluded(host) || s.isRuleActive(host, now) {
 		return
 	}
-	if !priority && s.state.ProbeBlocked(host, now) {
+	if !job.priority && s.state.ProbeBlocked(host, now) {
 		return
 	}
 	select {
-	case s.queue <- probeJob{host: host, priority: priority}:
+	case s.queue <- job:
+		s.pending[host] = true
+		s.metrics.QueueLength.Set(float64(len(s.queue)))
 	default:
-		s.log.Warn("probe queue full, dropping", "host", host)
+		s.log.Warn("probe queue full, dropping", "host", host, "client", job.client)
 	}
 }
 
@@ -186,13 +229,23 @@ func (s *Service) probeWorker(ctx context.Context) error {
 			return ctx.Err()
 		case job := <-s.queue:
 			s.metrics.QueueLength.Set(float64(len(s.queue)))
-			s.probeHost(ctx, job.host)
+			s.probeHost(ctx, job)
+			s.mu.Lock()
+			delete(s.pending, job.host)
+			s.mu.Unlock()
 		}
 	}
 }
 
-func (s *Service) probeHost(ctx context.Context, host string) {
-	log := s.log.With("host", host)
+func (s *Service) probeHost(ctx context.Context, job probeJob) {
+	host := job.host
+	log := s.log.With("host", host, "client", job.client)
+	s.mu.Lock()
+	skip := s.state.Paused || !s.pending[host]
+	s.mu.Unlock()
+	if skip || ctx.Err() != nil {
+		return
+	}
 	directAddrs, err := Resolve(ctx, s.cfg.DirectDNS, host)
 	if err != nil {
 		log.Warn("probe skipped, direct dns failed", "err", err)
@@ -205,6 +258,13 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 	}
 	vpnAddrs, _ := Resolve(ctx, s.cfg.VPNResolverAddr, host)
 	dnsMismatch := !sameAddrSet(public, PublicIPs(vpnAddrs, s.cfg.ForbiddenIPs))
+	// Prefer the stalled endpoint only when the resolver confirms it.
+	for i, ip := range public {
+		if ip.String() == job.ip {
+			public[0], public[i] = public[i], public[0]
+			break
+		}
+	}
 	if len(public) > 2 {
 		public = public[:2]
 	}
@@ -213,6 +273,9 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 		started := time.Now()
 		direct := Probe(ctx, RouteDirect, s.cfg.ProbeDirectAddr, host, ip.String(), s.cfg.Probe)
 		s.recordProbe(RouteDirect, direct, started)
+		if ctx.Err() != nil {
+			return
+		}
 		vlessStarted := time.Now()
 		vless := Probe(ctx, RouteVLESS, s.cfg.ProbeVLESSAddr, host, ip.String(), s.cfg.Probe)
 		s.recordProbe(RouteVLESS, vless, vlessStarted)
@@ -220,7 +283,12 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 			"direct_bytes", direct.Bytes, "vless_bytes", vless.Bytes, "dns_mismatch", dnsMismatch)
 
 		s.mu.Lock()
+		if ctx.Err() != nil || s.state.Paused || !s.pending[host] {
+			s.mu.Unlock()
+			return
+		}
 		pair := Evidence{At: started, IP: ip.String(), Direct: direct.Outcome, VLESS: vless.Outcome}
+		pair.Trial = job.matchesStall(pair.IP, direct, vless, s.cfg.Detector)
 		activated, err := s.state.AddEvidence(host, pair, s.cfg.Policy, time.Now())
 		if err == nil && activated {
 			log.Info("rule activated", "tier", s.state.Domain(host).Tier, "observe", s.cfg.Observe)
@@ -241,6 +309,7 @@ func (s *Service) probeHost(ctx context.Context, host string) {
 		}
 		if saveErr != nil {
 			log.Error("save state", "err", saveErr)
+			return
 		}
 		if activated && !s.cfg.Observe {
 			if err := s.syncRules(); err != nil {
@@ -285,6 +354,15 @@ func sameAddrSet(a, b []netip.Addr) bool {
 }
 
 func (s *Service) syncRules() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.syncRulesLocked()
+}
+
+func (s *Service) syncRulesLocked() error {
+	if s.cfg.Observe {
+		return nil
+	}
 	names := s.state.ActiveRules(time.Now())
 	sort.Strings(names)
 	changed, err := splitconfig.WriteRuleSets(s.cfg.RuleSetDir, names)
@@ -307,23 +385,8 @@ func (s *Service) expiryLoop(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		s.mu.Lock()
-		changed := s.state.Expire(time.Now())
-		purged := s.purgeExcluded()
-		err := s.state.Save(s.cfg.StatePath)
-		s.metrics.DomainsTracked.Set(float64(len(s.state.Domains)))
-		s.metrics.RuleCandidates.Set(float64(s.state.RuleCandidates()))
-		s.mu.Unlock()
-		if err != nil {
-			s.log.Error("save state", "err", err)
-		}
-		if len(purged) > 0 {
-			s.log.Info("purged excluded domains", "count", len(purged))
-		}
-		if len(changed) > 0 && !s.cfg.Observe {
-			if err := s.syncRules(); err != nil {
-				s.log.Error("sync rules", "err", err)
-			}
+		if err := s.reconcile(); err != nil {
+			s.log.Error("reconcile rules", "err", err)
 		}
 	}
 }
@@ -386,12 +449,19 @@ func (s *Service) metricsServer(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 	server := &http.Server{Addr: s.cfg.MetricsAddr, Handler: mux}
-	group, _ := errgroup.WithContext(ctx)
-	group.Go(func() error { return server.ListenAndServe() })
-	<-ctx.Done()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	return server.Shutdown(shutdownCtx)
+	group, runCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		err := server.ListenAndServe()
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	})
+	group.Go(func() error {
+		<-runCtx.Done()
+		return server.Close()
+	})
+	return group.Wait()
 }
 
 type ControlRequest struct {
@@ -410,19 +480,24 @@ func (s *Service) controlSocket(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen control socket: %w", err)
 	}
-	defer listener.Close()
-	group, _ := errgroup.WithContext(ctx)
+	group, runCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		<-runCtx.Done()
+		return listener.Close()
+	})
 	group.Go(func() error {
 		for {
 			conn, err := listener.Accept()
 			if err != nil {
+				if runCtx.Err() != nil {
+					return runCtx.Err()
+				}
 				return err
 			}
-			go s.handleControl(conn)
+			s.handleControl(conn)
 		}
 	})
-	<-ctx.Done()
-	return listener.Close()
+	return group.Wait()
 }
 
 func (s *Service) handleControl(conn net.Conn) {
@@ -437,12 +512,21 @@ func (s *Service) handleControl(conn net.Conn) {
 	writeControl(conn, response)
 }
 
+// Marshal while holding the state lock, before the next worker mutates evidence.
+func snapshotResponse(data any) ControlResponse {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return ControlResponse{Err: err.Error()}
+	}
+	return ControlResponse{Ok: true, Data: json.RawMessage(raw)}
+}
+
 func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 	switch request.Cmd {
 	case "list":
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return ControlResponse{Ok: true, Data: s.state.Domains}
+		return snapshotResponse(s.state.Domains)
 	case "why":
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -450,12 +534,15 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 		if !ok {
 			return ControlResponse{Err: "unknown domain " + request.Name}
 		}
-		return ControlResponse{Ok: true, Data: domain}
+		return snapshotResponse(domain)
 	case "check":
-		s.enqueueProbe(request.Name, true)
+		s.enqueueProbe(probeJob{host: request.Name, priority: true})
 		return ControlResponse{Ok: true}
 	case "forget":
 		s.mu.Lock()
+		if _, exists := s.pending[request.Name]; exists {
+			s.pending[request.Name] = false
+		}
 		removed := s.state.Forget(request.Name)
 		err := s.state.Save(s.cfg.StatePath)
 		s.mu.Unlock()
@@ -471,6 +558,9 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 	case "pause":
 		s.mu.Lock()
 		s.state.Paused = true
+		for host := range s.pending {
+			s.pending[host] = false
+		}
 		err := s.state.Save(s.cfg.StatePath)
 		s.mu.Unlock()
 		if err != nil {
@@ -491,6 +581,9 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 	case "rollback":
 		s.mu.Lock()
 		s.state.Rollback()
+		for host := range s.pending {
+			s.pending[host] = false
+		}
 		err := s.state.Save(s.cfg.StatePath)
 		s.mu.Unlock()
 		if err != nil {

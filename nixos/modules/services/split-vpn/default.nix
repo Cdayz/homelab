@@ -33,7 +33,7 @@ in
 
   services.split-autovpn = {
     enable = true;
-    observe = true;
+    observe = false;
   };
 
   sops.secrets."vpn/vless-uri" = {

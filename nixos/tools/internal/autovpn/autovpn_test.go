@@ -60,7 +60,8 @@ func TestDetectorFlagsBodyStall(t *testing.T) {
 	progress := Event{Kind: EventUpdated, Conn: testConn("a", "stalled.example", "1.2.3.4", 18000), DownDelta: 18000}
 	stillOpen := Diff(map[string]ConnSnapshot{"a": testConn("a", "stalled.example", "1.2.3.4", 18000)},
 		map[string]ConnSnapshot{"a": testConn("a", "stalled.example", "1.2.3.4", 18000)}, t0.Add(6*time.Second))
-	require.Empty(t, stillOpen)
+	require.Len(t, stillOpen, 1)
+	require.Zero(t, stillOpen[0].DownDelta)
 
 	closed := Diff(map[string]ConnSnapshot{"a": testConn("a", "stalled.example", "1.2.3.4", 18000)},
 		map[string]ConnSnapshot{}, t0.Add(6*time.Second))
@@ -449,12 +450,13 @@ func TestRuleCandidatesCountsActivationReadyDomains(t *testing.T) {
 }
 
 func TestProbeMetricsCarryRouteLabels(t *testing.T) {
-	service := &Service{metrics: NewMetrics()}
+	registry := prometheus.NewRegistry()
+	service := &Service{metrics: newMetrics(registry)}
 	started := time.Now()
 	service.recordProbe(RouteDirect, ProbeResult{Outcome: OutcomeFullDownload}, started)
 	service.recordProbe(RouteVLESS, ProbeResult{Outcome: OutcomeTLSError}, started)
 
-	families, err := prometheus.DefaultGatherer.Gather()
+	families, err := registry.Gather()
 	require.NoError(t, err)
 	routes := map[string]bool{}
 	for _, family := range families {

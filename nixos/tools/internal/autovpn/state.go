@@ -9,6 +9,7 @@ import (
 )
 
 type Evidence struct {
+	Trial  bool      `json:"-"`
 	At     time.Time `json:"at"`
 	IP     string    `json:"ip"`
 	Direct Outcome   `json:"direct"`
@@ -33,6 +34,7 @@ type StateFile struct {
 }
 
 type PolicyConfig struct {
+	TrialDuration         time.Duration
 	TierDurations         []time.Duration
 	EvidenceCap           int
 	RemovalSpacing        time.Duration
@@ -44,6 +46,7 @@ type PolicyConfig struct {
 
 func DefaultPolicyConfig() PolicyConfig {
 	return PolicyConfig{
+		TrialDuration:         5 * time.Minute,
 		TierDurations:         []time.Duration{30 * time.Minute, 6 * time.Hour, 24 * time.Hour},
 		EvidenceCap:           8,
 		RemovalSpacing:        5 * time.Minute,
@@ -167,8 +170,7 @@ func (d *DomainState) activationReady() bool {
 	return recentFails >= 3 || failingPairs == 2 && len(recent) == 2
 }
 
-// RuleCandidates counts domains whose evidence qualifies for a rule right
-// now; in observe mode this is exactly what the rule sets would contain.
+// RuleCandidates counts qualifying evidence independently of rule expiry.
 func (s *StateFile) RuleCandidates() int {
 	count := 0
 	for _, domain := range s.Domains {
@@ -192,13 +194,18 @@ func (s *StateFile) AddEvidence(name string, pair Evidence, policy PolicyConfig,
 	if !pair.Direct.DirectFailed() || pair.VLESS != OutcomeFullDownload {
 		return false, nil
 	}
-	if !domain.activationReady() {
+	confirmed := domain.activationReady()
+	if !confirmed && (!pair.Trial || domain.RuleExpires.After(now)) {
 		return false, nil
 	}
-	if domain.Tier == 0 {
+	if !domain.RuleExpires.After(now) {
 		if len(s.ActiveRules(now)) >= policy.MaxRules {
 			return false, fmt.Errorf("rule limit %d reached", policy.MaxRules)
 		}
+	}
+	if !confirmed {
+		domain.RuleExpires = now.Add(policy.TrialDuration)
+		return true, nil
 	}
 	domain.Tier++
 	if domain.Tier > len(policy.TierDurations) {

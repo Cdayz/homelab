@@ -10,6 +10,8 @@ import (
 
 // Resolve answers A queries for host through the given plain-UDP DNS server.
 func Resolve(ctx context.Context, server, host string) ([]netip.Addr, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	resolver := &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
