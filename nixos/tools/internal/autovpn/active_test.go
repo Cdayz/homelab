@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 )
+
+func TestProbeRequestsUncompressedPage(t *testing.T) {
+	raw := probeRequest("mobile.example", "/docs", "test")
+	req, err := http.ReadRequest(bufio.NewReader(strings.NewReader(raw)))
+	require.NoError(t, err)
+	defer req.Body.Close()
+	require.Equal(t, "identity", req.Header.Get("Accept-Encoding"))
+	require.Equal(t, "/docs", req.RequestURI)
+	require.Equal(t, "mobile.example", req.Host)
+}
 
 func TestDetectBeforeClose(t *testing.T) {
 	now := time.Now()

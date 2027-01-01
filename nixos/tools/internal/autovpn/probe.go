@@ -154,6 +154,12 @@ func stripMirrorPrefix(host string) string {
 
 var mirrorPrefixes = map[string]bool{"www": true, "en": true, "m": true, "mobile": true}
 
+// A compressed landing page can fit below the stall threshold even when its JS and CSS cannot.
+func probeRequest(host, path, userAgent string) string {
+	return fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n"+
+		"Accept: text/html\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n", path, host, userAgent)
+}
+
 func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path string, cfg ProbeConfig) ProbeResult {
 	result := ProbeResult{Route: route}
 
@@ -212,9 +218,7 @@ func probeOnce(ctx context.Context, route Route, proxyAddr, host, ip, path strin
 		return result
 	}
 
-	request := fmt.Sprintf(
-		"GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: text/html\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n",
-		path, host, cfg.UserAgent)
+	request := probeRequest(host, path, cfg.UserAgent)
 	if _, err := tlsConn.Write([]byte(request)); err != nil {
 		result.Outcome = OutcomeProbeError
 		result.Detail = fmt.Sprintf("write request: %v", err)
