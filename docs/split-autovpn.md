@@ -21,11 +21,22 @@
 Пропуски до начала проверки учитываются в счётчиках. Полной истории
 посещений в базе нет.
 
-Для разработки в `nixos/tools` нужны CGO, C-компилятор и sqlc v1.31.1.
-Меняй запросы в `internal/autovpn/queries.sql`, схему в новой паре
-`internal/autovpn/migrations/NNNNNN_name.{up,down}.sql`. Выполни
-`sqlc generate`, `sqlc vet` и `go test -race ./...`. Сгенерированный пакет
-`internal/autovpn/db` хранится в Git. На шлюзе инструменты разработки не нужны.
+В `nixos/tools/internal/autovpn` рядом с `sqlc.yaml` лежат каталоги
+`queries` и `migrations`. Запросы разделены по таблицам в `queries/domains.sql`,
+`queries/settings.sql` и `queries/events.sql`. Изменения схемы добавляй в новой паре
+`migrations/NNNNNN_name.{up,down}.sql`. Для разработки нужны sqlc v1.31.1,
+CGO и C-компилятор. Из корня репозитория выполни
+
+```sh
+cd nixos/tools/internal/autovpn
+sqlc generate
+sqlc vet
+cd ../..
+go test -race ./...
+```
+
+Сгенерированный пакет `internal/autovpn/db` хранится в Git. На шлюзе
+инструменты разработки не нужны.
 
 ## Как выбирается маршрут
 
