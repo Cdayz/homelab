@@ -11,11 +11,14 @@ repos:
     rev: v6.0.0
     hooks:
       - id: end-of-file-fixer
+        exclude: ^nixos/tools/vendor/
       - id: trailing-whitespace
+        exclude: ^nixos/tools/vendor/
 
   - repo: https://github.com/golangci/golangci-lint
     rev: v2.16.0
     hooks:
       - id: golangci-lint
-        args:
-          - "--fix"
+        files: ^nixos/tools/
+        exclude: ^nixos/tools/vendor/
+        entry: sh -c 'cd nixos/tools && exec golangci-lint run --new-from-rev HEAD --fix ./...'

@@ -5,6 +5,19 @@ vars:
   NUCBOX_HOST: nucbox # ssh alias: 192.168.2.1 via Keenetic, or tailnet IP (see README)
 
 tasks:
+  lint:
+    desc: Run all pre-commit hooks, go vet, sqlc vet and golangci-lint
+    cmds:
+      - |
+        if command -v prek >/dev/null 2>&1; then
+          prek run --all-files
+        else
+          pre-commit run --all-files
+        fi
+      - cd nixos/tools && go vet ./...
+      - cd nixos/tools/internal/autovpn && sqlc vet
+      - task: tools:lint
+
   sops:encrypt:
     desc: Encrypt raw secret files
     dir: nixos/tools

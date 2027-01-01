@@ -44,11 +44,18 @@ Infrastructure-as-a-Code конфигурация домашней лабора�
 # применить конфиг на бокс (перед ним — task sops:encrypt при изменении секретов)
 task nucbox:rebuild
 
+# Все хуки и линтеры
+task lint
+
 # Go-утилиты: тесты, линт, формат
 task tools:test
 task tools:lint
 task tools:fmt
 ```
+
+Для `task lint` нужны Go, sqlc, Nix и один из двух инструментов — `prek`
+или `pre-commit`. Если установлены оба, используется `prek`. Хуки могут
+исправить файлы. В этом случае проверьте diff и повторите `task lint`.
 
 CI: [GitHub Actions](./.github/workflows/ci.yml) — go test/vet/lint + nix
 eval конфигурации на каждый push/PR.
