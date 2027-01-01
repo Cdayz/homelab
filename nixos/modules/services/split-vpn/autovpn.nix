@@ -42,6 +42,7 @@ in
             --clash-api 127.0.0.1:9120 \
             --clash-api-secret-file ${config.sops.secrets."vpn/clash-api-secret".path} \
             --domains-file ${domainsFile} \
+            --db /var/lib/split-autovpn/autovpn.db \
             --state /var/lib/split-autovpn/state.json \
             --rules-dir /var/lib/split-vpn \
             --observe=${observeFlag} \

@@ -67,7 +67,7 @@ func LoadState(path string) (*StateFile, error) {
 		return nil, fmt.Errorf("parse state %s: %w", path, err)
 	}
 	if state.Domains == nil {
-		state.Domains = make(map[string]*DomainState)
+		return nil, fmt.Errorf("invalid state %s: missing domains", path)
 	}
 	return &state, nil
 }

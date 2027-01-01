@@ -54,7 +54,7 @@ func TestDownloadCapIsSuccess(t *testing.T) {
 
 func TestObserveAndActiveStartup(t *testing.T) {
 	dir := t.TempDir()
-	s := testService(dir)
+	s := testService(t, dir)
 	now := time.Now()
 	for _, host := range []string{"live.example", "skip.example", "expired.example"} {
 		s.state.Domain(host).RuleExpires = now.Add(time.Hour)
@@ -62,37 +62,41 @@ func TestObserveAndActiveStartup(t *testing.T) {
 	s.state.Domain("expired.example").RuleExpires = now.Add(-time.Hour)
 	s.cfg.ManualDirect = []string{"skip.example"}
 	s.cfg.Observe = true
-	require.NoError(t, s.reconcile())
+	require.NoError(t, s.reconcile(t.Context()))
 	require.NoFileExists(t, filepath.Join(dir, "autovpn-route.json"))
 	s.cfg.Observe = false
-	require.NoError(t, s.reconcile())
+	require.NoError(t, s.reconcile(t.Context()))
 	for _, name := range []string{"autovpn-route.json", "autovpn-dns.json"} {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		require.NoError(t, err)
 		require.JSONEq(t, `{"version":3,"rules":[{"domain":["live.example"]}]}`, string(data))
 	}
-	require.True(t, s.controlCommand(ControlRequest{Cmd: "rollback"}).Ok)
+	require.True(t, s.controlCommand(t.Context(), ControlRequest{Cmd: "rollback"}).Ok)
 	data, err := os.ReadFile(filepath.Join(dir, "autovpn-route.json"))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"version":3,"rules":[]}`, string(data))
 }
 
-func testService(dir string) *Service {
+func testService(t *testing.T, dir string) *Service {
+	t.Helper()
+	db, err := openStore(t.Context(), filepath.Join(dir, "autovpn.db"), filepath.Join(dir, "state.json"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.db.Close()) })
 	return &Service{
 		cfg: Config{StatePath: filepath.Join(dir, "state.json"), RuleSetDir: dir},
-		log: slog.Default(), state: &StateFile{Domains: make(map[string]*DomainState)},
+		log: slog.Default(), store: db, state: db.snapshot(),
 		pending: make(map[string]bool), queue: make(chan probeJob, 2),
 		metrics: newMetrics(prometheus.NewRegistry()),
 	}
 }
 
 func TestQueueDedupAndRollback(t *testing.T) {
-	s := testService(t.TempDir())
+	s := testService(t, t.TempDir())
 	job := probeJob{host: "phone.example"}
 	s.enqueueProbe(job)
 	s.enqueueProbe(job)
 	require.Len(t, s.queue, 1)
-	require.True(t, s.controlCommand(ControlRequest{Cmd: "rollback"}).Ok)
+	require.True(t, s.controlCommand(t.Context(), ControlRequest{Cmd: "rollback"}).Ok)
 	require.False(t, s.pending[job.host])
 	s.enqueueProbe(job)
 	require.Len(t, s.queue, 1)
@@ -214,7 +218,7 @@ func TestServiceStopsOnCancellation(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, os.Remove(short)) })
 		socket = filepath.Join(short, "ctl")
 	}
-	s := testService(dir)
+	s := testService(t, dir)
 	s.cfg.ControlSocketPath = socket
 	s.cfg.MetricsAddr = "127.0.0.1:0"
 	s.cfg.PollInterval = time.Hour

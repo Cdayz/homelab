@@ -6,22 +6,51 @@ import (
 )
 
 type Metrics struct {
-	RulesActive    prometheus.Gauge
-	RuleCandidates prometheus.Gauge
-	RulesPaused    prometheus.Gauge
-	Observe        prometheus.Gauge
-	Candidates     *prometheus.CounterVec
-	Probes         *prometheus.CounterVec
-	ProbeSeconds   *prometheus.HistogramVec
-	QueueLength    prometheus.Gauge
-	FetchFailures  prometheus.Counter
-	Forgets        prometheus.Counter
-	DomainsTracked prometheus.Gauge
+	StoreBytes        prometheus.Gauge
+	StoreErrors       prometheus.Counter
+	StoreSeconds      prometheus.Histogram
+	Decisions         *prometheus.CounterVec
+	Skipped           *prometheus.CounterVec
+	ActivationSeconds prometheus.Histogram
+	SyncErrors        prometheus.Counter
+	RulesActive       prometheus.Gauge
+	RuleCandidates    prometheus.Gauge
+	RulesPaused       prometheus.Gauge
+	Observe           prometheus.Gauge
+	Candidates        *prometheus.CounterVec
+	Probes            *prometheus.CounterVec
+	ProbeSeconds      *prometheus.HistogramVec
+	QueueLength       prometheus.Gauge
+	FetchFailures     prometheus.Counter
+	Forgets           prometheus.Counter
+	DomainsTracked    prometheus.Gauge
 }
 
 func newMetrics(reg prometheus.Registerer) *Metrics {
 	factory := promauto.With(reg)
 	return &Metrics{
+		StoreBytes: factory.NewGauge(prometheus.GaugeOpts{
+			Name: "split_autovpn_db_bytes", Help: "SQLite database, WAL and shared memory bytes",
+		}),
+		StoreErrors: factory.NewCounter(prometheus.CounterOpts{
+			Name: "split_autovpn_db_errors_total", Help: "Failed state commits",
+		}),
+		StoreSeconds: factory.NewHistogram(prometheus.HistogramOpts{
+			Name: "split_autovpn_db_save_seconds", Help: "State persistence latency, including reconciliation",
+		}),
+		Decisions: factory.NewCounterVec(prometheus.CounterOpts{
+			Name: "split_autovpn_decisions_total", Help: "Committed decisions by action, including observation mode",
+		}, []string{"action"}),
+		Skipped: factory.NewCounterVec(prometheus.CounterOpts{
+			Name: "split_autovpn_skipped_total", Help: "Probe requests skipped by reason",
+		}, []string{"reason"}),
+		ActivationSeconds: factory.NewHistogram(prometheus.HistogramOpts{
+			Name: "split_autovpn_activation_seconds", Help: "Time from client stall detection to committed activation",
+			Buckets: []float64{1, 2, 4, 8, 16, 30, 60, 120},
+		}),
+		SyncErrors: factory.NewCounter(prometheus.CounterOpts{
+			Name: "split_autovpn_sync_errors_total", Help: "Failed writes of sing-box rule sets",
+		}),
 		RulesActive: factory.NewGauge(prometheus.GaugeOpts{
 			Name: "split_autovpn_rules_active", Help: "domains currently routed via VPN by auto rules",
 		}),

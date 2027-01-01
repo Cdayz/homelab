@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -34,10 +35,11 @@ func main() {
 	switch command {
 	case "watch":
 		watch(args)
-	case "list", "why", "check", "forget", "pause", "resume", "rollback":
+	case "list", "why", "history", "client", "export-state", "check", "forget", "pause", "resume", "rollback":
 		control(command, args)
 	default:
-		fmt.Fprintf(os.Stderr, "usage: split-autovpn [watch|list|why|check|forget|pause|resume|rollback] [flags]\n")
+		fmt.Fprint(os.Stderr, "usage: split-autovpn [watch|list|why|history|client|export-state|"+
+			"check|forget|pause|resume|rollback] [flags]\n")
 		os.Exit(2)
 	}
 }
@@ -50,7 +52,8 @@ func watch(args []string) {
 	probeVLESS := flags.String("probe-vless", "127.0.0.1:2082", "pinned vless inbound")
 	vpnResolver := flags.String("vpn-resolver", "127.0.0.1:15355", "dns-vpn resolver for comparison")
 	directDNS := flags.String("direct-dns", "77.88.8.8:53", "direct resolver")
-	statePath := flags.String("state", "/var/lib/split-autovpn/state.json", "state file path")
+	statePath := flags.String("state", "/var/lib/split-autovpn/state.json", "legacy JSON for first import")
+	database := flags.String("db", "", "SQLite path (default autovpn.db beside --state)")
 	rulesDir := flags.String("rules-dir", "/var/lib/split-vpn", "directory holding autovpn-*.json rule-sets")
 	observe := flags.Bool("observe", true, "record candidates and probes without writing rules")
 	metricsAddr := flags.String("metrics", "127.0.0.1:9118", "metrics listen address")
@@ -101,6 +104,7 @@ func watch(args []string) {
 		VPNResolverAddr:     *vpnResolver,
 		DirectDNS:           *directDNS,
 		StatePath:           *statePath,
+		DatabasePath:        *database,
 		RuleSetDir:          *rulesDir,
 		Observe:             *observe,
 		ManualDirect:        manualDirect,
@@ -119,13 +123,13 @@ func watch(args []string) {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	service, err := autovpn.NewService(cfg, slog.Default())
+	service, err := autovpn.NewService(ctx, cfg, slog.Default())
 	if err != nil {
 		slog.Error("create service", "err", err)
 		os.Exit(1)
 	}
 	slog.Info("split-autovpn started", "observe", *observe, "clash_api", *clashAPI)
-	if err := service.Run(ctx); err != nil {
+	if err := service.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("service stopped", "err", err)
 		os.Exit(1)
 	}
@@ -134,15 +138,18 @@ func watch(args []string) {
 func control(command string, args []string) {
 	flags := flag.NewFlagSet(command, flag.ExitOnError)
 	socketPath := flags.String("socket", "/run/split-autovpn/control.sock", "control socket path")
-	statePath := flags.String("state", "/var/lib/split-autovpn/state.json", "state file path")
+	legacy := flags.String("state", "/var/lib/split-autovpn/state.json", "legacy state for list and why before migration")
+	database := flags.String("db", "", "SQLite path (default autovpn.db beside --state)")
 	_ = flags.Parse(args)
 	name := flags.Arg(0)
-
-	if command == "list" || command == "why" {
-		if output, ok := readState(*statePath, command, name); ok {
-			fmt.Println(output)
-			return
+	switch command {
+	case "list", "why", "history", "client", "export-state":
+		path := autovpn.DatabasePath(*database, *legacy)
+		if err := inspect(command, path, *legacy, name); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
+		return
 	}
 	request := autovpn.ControlRequest{Cmd: command, Name: name}
 	conn, err := net.Dial("unix", *socketPath)
@@ -184,30 +191,53 @@ func readFull(conn net.Conn, buffer *bytes.Buffer) (int64, error) {
 	}
 }
 
-func readState(statePath, command, name string) (string, bool) {
-	state, err := autovpn.LoadState(statePath)
+func inspect(command, path, legacy, name string) error {
+	output := json.NewEncoder(os.Stdout)
+	output.SetIndent("", "  ")
+	switch command {
+	case "history", "client":
+		host, client := name, ""
+		if command == "client" {
+			if name == "" {
+				return fmt.Errorf("client requires an IP address")
+			}
+			host, client = "", name
+		}
+		events, err := autovpn.ReadHistory(context.Background(), path, host, client)
+		if err != nil {
+			return err
+		}
+		return output.Encode(events)
+	}
+	var state *autovpn.StateFile
+	var err error
+	if _, statErr := os.Stat(path); os.IsNotExist(statErr) && command != "export-state" {
+		state, err = autovpn.LoadState(legacy)
+	} else {
+		state, err = autovpn.ReadDatabase(context.Background(), path)
+	}
 	if err != nil {
-		return "", false
+		return err
 	}
 	switch command {
 	case "list":
-		encoded, err := json.MarshalIndent(state.Domains, "", "  ")
-		if err != nil {
-			return "", false
-		}
-		return string(encoded), true
+		return output.Encode(state.Domains)
 	case "why":
 		domain, ok := state.Domains[name]
 		if !ok {
-			return "", true
+			return fmt.Errorf("unknown domain %s", name)
 		}
-		encoded, err := json.MarshalIndent(domain, "", "  ")
-		if err != nil {
-			return "", false
+		return output.Encode(domain)
+	case "export-state":
+		if name == "" || name == path {
+			return fmt.Errorf("export-state requires a new JSON path")
 		}
-		return string(encoded), true
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			return fmt.Errorf("refusing to overwrite %s", name)
+		}
+		return state.Save(name)
 	}
-	return "", false
+	return fmt.Errorf("unknown command %s", command)
 }
 
 func splitList(raw string) []string {

@@ -9,6 +9,8 @@ let
     name: packages:
     buildGoModule {
       pname = "nucbox-${name}";
+      # The sqlite3 driver needs CGO on the Linux build host.
+      env = lib.optionalAttrs (name == "split-autovpn") { CGO_ENABLED = "1"; };
       version = "1.0.0";
       src = lib.fileset.toSource {
         root = ./.;

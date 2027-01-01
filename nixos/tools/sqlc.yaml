@@ -1,0 +1,17 @@
+version: "2"
+sql:
+  - engine: sqlite
+    schema: internal/autovpn/migrations
+    queries: internal/autovpn/queries.sql
+    gen:
+      go:
+        package: db
+        out: internal/autovpn/db
+        sql_package: database/sql
+        emit_json_tags: true
+        emit_empty_slices: true
+        rename:
+          ip: IP
+          vless: VLESS
+          vless_bytes: VLESSBytes
+          elapsed_ms: ElapsedMS

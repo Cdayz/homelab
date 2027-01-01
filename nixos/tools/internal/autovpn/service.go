@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -31,6 +30,7 @@ type Config struct {
 	VPNResolverAddr     string
 	DirectDNS           string
 	StatePath           string
+	DatabasePath        string
 	RuleSetDir          string
 	Observe             bool
 	ManualDirect        []string
@@ -57,17 +57,15 @@ type Service struct {
 	pending  map[string]bool
 
 	mu    sync.Mutex
+	store *store
 	state *StateFile
 	prev  map[string]ConnSnapshot
 }
 
-func NewService(cfg Config, log *slog.Logger) (*Service, error) {
-	state, err := LoadState(cfg.StatePath)
-	if err != nil && !isNotExist(err) {
+func NewService(ctx context.Context, cfg Config, log *slog.Logger) (*Service, error) {
+	db, err := openStore(ctx, DatabasePath(cfg.DatabasePath, cfg.StatePath), cfg.StatePath)
+	if err != nil {
 		return nil, err
-	}
-	if state == nil {
-		state = &StateFile{Domains: make(map[string]*DomainState)}
 	}
 	return &Service{
 		cfg:      cfg,
@@ -77,32 +75,38 @@ func NewService(cfg Config, log *slog.Logger) (*Service, error) {
 		metrics:  newMetrics(prometheus.DefaultRegisterer),
 		queue:    make(chan probeJob, 32),
 		pending:  make(map[string]bool),
-		state:    state,
+		store:    db,
+		state:    db.snapshot(),
 		prev:     make(map[string]ConnSnapshot),
 	}, nil
 }
 
-func isNotExist(err error) bool {
-	return errors.Is(err, fs.ErrNotExist)
-}
-
-func (s *Service) reconcile() error {
+func (s *Service) reconcile(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.state.Expire(time.Now())
-	if purged := s.purgeExcluded(); len(purged) > 0 {
-		s.log.Info("purged excluded domains", "count", len(purged))
+	var events []historyEvent
+	for _, host := range s.state.Expire(time.Now()) {
+		events = append(events, historyEvent{Domain: host, Action: "expire"})
 	}
-	s.metrics.DomainsTracked.Set(float64(len(s.state.Domains)))
-	s.metrics.RuleCandidates.Set(float64(s.state.RuleCandidates()))
-	if err := s.state.Save(s.cfg.StatePath); err != nil {
+	for _, host := range s.purgeExcluded() {
+		events = append(events, historyEvent{Domain: host, Action: "exclude"})
+	}
+	if err := s.saveLocked(ctx, "", events...); err != nil {
 		return err
 	}
+	s.measureStore()
+	s.metrics.DomainsTracked.Set(float64(len(s.state.Domains)))
+	s.metrics.RuleCandidates.Set(float64(s.state.RuleCandidates()))
 	return s.syncRulesLocked()
 }
 
 func (s *Service) Run(ctx context.Context) error {
-	if err := s.reconcile(); err != nil {
+	defer func() {
+		if err := s.store.db.Close(); err != nil {
+			s.log.Error("close autovpn database", "err", err)
+		}
+	}()
+	if err := s.reconcile(ctx); err != nil {
 		return fmt.Errorf("initialize rules: %w", err)
 	}
 	if s.state.Paused {
@@ -156,13 +160,14 @@ func (s *Service) pollLoop(ctx context.Context) error {
 				"reason", candidate.Reason,
 				"bytes", candidate.DownloadBytes, "lifetime", candidate.Lifetime)
 			s.enqueueProbe(probeJob{
-				host: candidate.Host, client: candidate.SourceIP, reason: candidate.Reason, ip: candidate.IP,
+				at: candidate.At, host: candidate.Host, client: candidate.SourceIP, reason: candidate.Reason, ip: candidate.IP,
 			})
 		}
 	}
 }
 
 type probeJob struct {
+	at               time.Time
 	host, client, ip string
 	reason           Reason
 	priority         bool
@@ -178,21 +183,33 @@ func (s *Service) enqueueProbe(job probeJob) {
 	host := job.host
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, exists := s.pending[host]; s.state.Paused || exists {
+	_, pending := s.pending[host]
+	switch {
+	case s.state.Paused:
+		s.metrics.Skipped.WithLabelValues("paused").Inc()
+		return
+	case pending:
+		s.metrics.Skipped.WithLabelValues("pending").Inc()
+		return
+	case s.excluded(host):
+		s.metrics.Skipped.WithLabelValues("excluded").Inc()
+		return
+	case s.isRuleActive(host, time.Now()):
+		s.metrics.Skipped.WithLabelValues("active").Inc()
+		return
+	case !job.priority && s.state.ProbeBlocked(host, time.Now()):
+		s.metrics.Skipped.WithLabelValues("backoff").Inc()
 		return
 	}
-	now := time.Now()
-	if s.excluded(host) || s.isRuleActive(host, now) {
-		return
-	}
-	if !job.priority && s.state.ProbeBlocked(host, now) {
-		return
+	if job.at.IsZero() {
+		job.at = time.Now()
 	}
 	select {
 	case s.queue <- job:
 		s.pending[host] = true
 		s.metrics.QueueLength.Set(float64(len(s.queue)))
 	default:
+		s.metrics.Skipped.WithLabelValues("queue_full").Inc()
 		s.log.Warn("probe queue full, dropping", "host", host, "client", job.client)
 	}
 }
@@ -290,26 +307,44 @@ func (s *Service) probeHost(ctx context.Context, job probeJob) {
 		pair := Evidence{At: started, IP: ip.String(), Direct: direct.Outcome, VLESS: vless.Outcome}
 		pair.Trial = job.matchesStall(pair.IP, direct, vless, s.cfg.Detector)
 		activated, err := s.state.AddEvidence(host, pair, s.cfg.Policy, time.Now())
-		if err == nil && activated {
-			log.Info("rule activated", "tier", s.state.Domain(host).Tier, "observe", s.cfg.Observe)
-		}
 		blockedTill, blocked := s.state.NoteProbeOutcome(host, pair, s.cfg.Policy, time.Now())
 		forgotten := s.state.ForgetWithoutEvidence(host, s.cfg.Policy, time.Now())
-		if forgotten {
-			s.metrics.Forgets.Inc()
-			log.Info("domain forgotten after useless probes", "no_evidence_runs", s.cfg.Policy.ForgetAfterNoEvidence)
-		} else if blocked {
-			log.Info("probe backoff", "host", host, "no_evidence_runs", s.state.Domain(host).NoEvidenceRuns, "till", blockedTill)
+		event := historyEvent{
+			Domain: host, Client: job.client, Action: "probe", Reason: string(job.reason), IP: pair.IP,
+			Direct: string(direct.Outcome), VLESS: string(vless.Outcome), DirectBytes: direct.Bytes, VLESSBytes: vless.Bytes,
+			ElapsedMS: time.Since(job.at).Milliseconds(),
 		}
-		saveErr := s.state.Save(s.cfg.StatePath)
+		switch {
+		case err != nil:
+			event.Action = "reject"
+		case forgotten:
+			event.Action = "prune"
+		case blocked:
+			event.Action = "backoff"
+		case activated:
+			event.Action = "activate"
+		}
+		if domain := s.state.Domains[host]; domain != nil {
+			event.Tier = int64(domain.Tier)
+		}
+		saveErr := s.saveLocked(ctx, host, event)
 		s.mu.Unlock()
+		if saveErr != nil {
+			log.Error("save state", "err", saveErr)
+			return
+		}
 		if err != nil {
 			log.Warn("evidence rejected", "err", err)
 			continue
 		}
-		if saveErr != nil {
-			log.Error("save state", "err", saveErr)
-			return
+		if forgotten {
+			s.metrics.Forgets.Inc()
+		}
+		if blocked {
+			log.Info("probe backoff", "till", blockedTill)
+		}
+		if activated {
+			log.Info("rule activated", "tier", event.Tier, "observe", s.cfg.Observe)
 		}
 		if activated && !s.cfg.Observe {
 			if err := s.syncRules(); err != nil {
@@ -367,6 +402,7 @@ func (s *Service) syncRulesLocked() error {
 	sort.Strings(names)
 	changed, err := splitconfig.WriteRuleSets(s.cfg.RuleSetDir, names)
 	if err != nil {
+		s.metrics.SyncErrors.Inc()
 		return err
 	}
 	s.metrics.RulesActive.Set(float64(len(names)))
@@ -385,7 +421,7 @@ func (s *Service) expiryLoop(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		if err := s.reconcile(); err != nil {
+		if err := s.reconcile(ctx); err != nil {
 			s.log.Error("reconcile rules", "err", err)
 		}
 	}
@@ -422,18 +458,25 @@ func (s *Service) recheckLoop(ctx context.Context) error {
 			}
 			result := Probe(ctx, RouteDirect, s.cfg.ProbeDirectAddr, host, public[0].String(), s.cfg.Probe)
 			s.metrics.Probes.WithLabelValues(string(RouteDirect), string(result.Outcome)).Inc()
-			if result.Outcome != OutcomeFullDownload {
-				s.mu.Lock()
-				s.state.ResetCleanDirect(host)
-				s.mu.Unlock()
-				continue
-			}
 			s.mu.Lock()
-			removed := s.state.NoteCleanDirect(host, time.Now(), s.cfg.Policy)
-			saveErr := s.state.Save(s.cfg.StatePath)
+			removed := false
+			event := historyEvent{
+				Domain: host, IP: public[0].String(), Action: "recheck",
+				Direct: string(result.Outcome), DirectBytes: result.Bytes,
+			}
+			if result.Outcome != OutcomeFullDownload {
+				s.state.ResetCleanDirect(host)
+			} else {
+				removed = s.state.NoteCleanDirect(host, time.Now(), s.cfg.Policy)
+				if removed {
+					event.Action = "remove"
+				}
+			}
+			saveErr := s.saveLocked(ctx, host, event)
 			s.mu.Unlock()
 			if saveErr != nil {
-				s.log.Error("save state", "err", saveErr)
+				s.log.Error("save recheck", "err", saveErr)
+				continue
 			}
 			s.log.Info("direct recheck", "host", host, "removed", removed)
 			if removed && !s.cfg.Observe {
@@ -494,13 +537,13 @@ func (s *Service) controlSocket(ctx context.Context) error {
 				}
 				return err
 			}
-			s.handleControl(conn)
+			s.handleControl(runCtx, conn)
 		}
 	})
 	return group.Wait()
 }
 
-func (s *Service) handleControl(conn net.Conn) {
+func (s *Service) handleControl(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	var request ControlRequest
@@ -508,7 +551,7 @@ func (s *Service) handleControl(conn net.Conn) {
 		writeControl(conn, ControlResponse{Err: "decode request: " + err.Error()})
 		return
 	}
-	response := s.controlCommand(request)
+	response := s.controlCommand(ctx, request)
 	writeControl(conn, response)
 }
 
@@ -521,7 +564,7 @@ func snapshotResponse(data any) ControlResponse {
 	return ControlResponse{Ok: true, Data: json.RawMessage(raw)}
 }
 
-func (s *Service) controlCommand(request ControlRequest) ControlResponse {
+func (s *Service) controlCommand(ctx context.Context, request ControlRequest) ControlResponse {
 	switch request.Cmd {
 	case "list":
 		s.mu.Lock()
@@ -544,7 +587,7 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 			s.pending[request.Name] = false
 		}
 		removed := s.state.Forget(request.Name)
-		err := s.state.Save(s.cfg.StatePath)
+		err := s.saveLocked(ctx, request.Name, historyEvent{Action: "forget", Domain: request.Name})
 		s.mu.Unlock()
 		if err != nil {
 			return ControlResponse{Err: err.Error()}
@@ -561,7 +604,7 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 		for host := range s.pending {
 			s.pending[host] = false
 		}
-		err := s.state.Save(s.cfg.StatePath)
+		err := s.saveLocked(ctx, "", historyEvent{Action: request.Cmd})
 		s.mu.Unlock()
 		if err != nil {
 			return ControlResponse{Err: err.Error()}
@@ -571,7 +614,7 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 	case "resume":
 		s.mu.Lock()
 		s.state.Paused = false
-		err := s.state.Save(s.cfg.StatePath)
+		err := s.saveLocked(ctx, "", historyEvent{Action: request.Cmd})
 		s.mu.Unlock()
 		if err != nil {
 			return ControlResponse{Err: err.Error()}
@@ -580,11 +623,15 @@ func (s *Service) controlCommand(request ControlRequest) ControlResponse {
 		return ControlResponse{Ok: true}
 	case "rollback":
 		s.mu.Lock()
+		events := []historyEvent{{Action: "rollback"}}
+		for _, name := range s.state.ActiveRules(time.Now()) {
+			events = append(events, historyEvent{Action: "rollback", Domain: name})
+		}
 		s.state.Rollback()
 		for host := range s.pending {
 			s.pending[host] = false
 		}
-		err := s.state.Save(s.cfg.StatePath)
+		err := s.saveLocked(ctx, "", events...)
 		s.mu.Unlock()
 		if err != nil {
 			return ControlResponse{Err: err.Error()}

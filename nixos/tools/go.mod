@@ -3,6 +3,8 @@ module homelab/nixos-tools
 go 1.27
 
 require (
+	github.com/golang-migrate/migrate/v4 v4.19.1
+	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/mdlayher/arp v0.0.0-20260923112748-e9ee4960293e
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
